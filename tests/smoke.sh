@@ -703,6 +703,61 @@ printf '%s' "$OUT" | grep -q "npm test" && printf '%s' "$OUT" | grep -q "pytest 
 [ -f "$FIX/.claude/agents/web-engineer.md" ] && [ -f "$FIX/.claude/agents/api-engineer.md" ] \
   && ok "--auto renders an agent per detected scope" || bad "--auto skipped an agent"
 
+echo "== Kimi Code runtime"
+KIMI="$WORK/../forge-smoke-kimi-$$"
+rm -rf "$KIMI"; mkdir -p "$KIMI/apps/web"
+git -C "$KIMI" init -q
+git -C "$KIMI" config user.email forge@example.com
+git -C "$KIMI" config user.name forge
+echo '{"name":"w","scripts":{"test":"jest"}}' > "$KIMI/apps/web/package.json"
+"$FORGE/bin/forge" init "$KIMI" --auto --runtime kimi --name KimiSmoke >/dev/null 2>&1
+[ "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["runtime"])' "$KIMI/forge.json")" = "kimi" ] \
+  && ok "--runtime kimi is recorded in forge.json" || bad "Kimi runtime was not recorded"
+[ -f "$KIMI/AGENTS.md" ] && [ ! -e "$KIMI/CLAUDE.md" ] \
+  && ok "Kimi writes AGENTS.md instead of CLAUDE.md" || bad "Kimi instruction file is wrong"
+for a in pm qa qa-spec web-engineer; do
+  [ -f "$KIMI/.kimi-code/agents/$a.md" ] && ok "Kimi renders $a" || bad "Kimi did not render $a"
+done
+[ -f "$KIMI/.kimi-code/skills/project-knowledge/SKILL.md" ] \
+  && ok "Kimi installs the operating skills" || bad "Kimi operating skills are missing"
+[ -f "$KIMI/.kimi-code/skills/forge-agile-work/SKILL.md" ] \
+  && ok "Claude commands become Kimi skills" || bad "Kimi work command is missing"
+grep -q '^name: forge-agile-work$' "$KIMI/.kimi-code/skills/forge-agile-work/SKILL.md" \
+  && grep -q '^type: flow$' "$KIMI/.kimi-code/skills/forge-agile-work/SKILL.md" \
+  && ok "Kimi command skills have native frontmatter" || bad "Kimi command frontmatter is invalid"
+grep -q '/skill:forge-agile-close' "$KIMI/AGENTS.md" \
+  && ok "Kimi instructions use discovered skill commands" || bad "Kimi instructions kept Claude commands"
+if grep -q '^model:' "$KIMI/.kimi-code/agents/pm.md"
+then bad "Kimi agent kept Claude model metadata"
+else ok "Kimi agent omits unsupported model metadata"; fi
+[ ! -e "$KIMI/.claude/settings.json" ] && [ ! -e "$KIMI/.claude/commands" ] \
+  && ok "Kimi installs no Claude commands or settings" || bad "Kimi installed Claude-only files"
+want 0 "Kimi installation passes doctor" -- \
+  python3 "$KIMI/.claude/scripts/forge.py" doctor --root "$KIMI"
+mv "$KIMI/.kimi-code/agents/web-engineer.md" "$KIMI/.kimi-code/agents/web-engineer.md.off"
+OUT="$(python3 "$KIMI/.claude/scripts/forge.py" doctor --root "$KIMI" 2>&1)"; RC=$?
+[ "$RC" = 2 ] && printf '%s' "$OUT" | grep -q '.kimi-code/agents/web-engineer.md' \
+  && ok "Kimi doctor checks the selected agent directory" \
+  || bad "Kimi doctor did not catch a missing engineer"
+mv "$KIMI/.kimi-code/agents/web-engineer.md.off" "$KIMI/.kimi-code/agents/web-engineer.md"
+cp "$KIMI/.kimi-code/skills/agile-dod/SKILL.md" "$KIMI/.kimi-code/skills/agile-dod/SKILL.md.bak"
+echo 'project-local addition' >> "$KIMI/.kimi-code/skills/agile-dod/SKILL.md"
+"$FORGE/bin/forge" init "$KIMI" >/dev/null 2>&1
+grep -q 'project-local addition' "$KIMI/.kimi-code/skills/agile-dod/SKILL.md" \
+  && ok "Kimi init without --force preserves an edited skill" \
+  || bad "Kimi init overwrote an edited skill without --force"
+mv "$KIMI/.kimi-code/skills/agile-dod/SKILL.md.bak" "$KIMI/.kimi-code/skills/agile-dod/SKILL.md"
+git -C "$KIMI" add -A
+git -C "$KIMI" commit -qm 'test: installs Kimi harness'
+"$FORGE/bin/forge" upgrade "$KIMI" --agents >/dev/null 2>&1
+[ -z "$(git -C "$KIMI" status --porcelain)" ] \
+  && ok "Kimi upgrade leaves an up-to-date install unchanged" \
+  || bad "Kimi upgrade changed an up-to-date install"
+"$FORGE/bin/forge" upgrade "$KIMI" --agents >/dev/null 2>&1
+[ -z "$(git -C "$KIMI" status --porcelain)" ] \
+  && ok "a second Kimi upgrade has zero diff" || bad "Kimi upgrade is not idempotent"
+rm -rf "$KIMI"
+
 echo "== submodule layout"
 SUB="$WORK/../forge-smoke-sub-$$"
 rm -rf "$SUB"; mkdir -p "$SUB/backend/app" "$SUB/frontend"

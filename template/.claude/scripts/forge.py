@@ -19,6 +19,7 @@ import os
 import sys
 
 CONFIG_NAME = "forge.json"
+RUNTIMES = ("claude", "kimi")
 
 # Attribution. forge signs the files it generates itself - the two INDEX.md
 # boards, the managed CLAUDE.md block, the rendered agents - and nothing else:
@@ -154,6 +155,8 @@ class Config:
         self.project_name = str(project.get("name") or os.path.basename(root) or "the project")
         self.project_description = str(project.get("description") or "")
         self.forge_version = str(data.get("forge_version") or "0")
+        self.runtime = str(data.get("runtime") or "claude")
+        self.agent_dir = ".kimi-code" if self.runtime == "kimi" else ".claude"
 
         paths = {**DEFAULT_PATHS, **(data.get("paths") or {})}
         self.tracker_rel = paths["tracker"].strip("/")
@@ -313,6 +316,8 @@ class Config:
 
     def problems(self) -> list[str]:
         out: list[str] = []
+        if self.runtime not in RUNTIMES:
+            out.append(f"runtime: '{self.runtime}' is not one of {sorted(RUNTIMES)}")
         for name, s in self.scopes.items():
             if s.repo and s.repo not in self.repos:
                 out.append(f"scopes.{name}.repo: '{s.repo}' is not a key of `repos`")
@@ -323,9 +328,10 @@ class Config:
         for agent in self.agents:
             if agent in ("pm", "qa"):
                 continue
-            path = os.path.join(self.root, ".claude", "agents", f"{agent}.md")
+            path = os.path.join(self.root, self.agent_dir, "agents", f"{agent}.md")
             if not os.path.exists(path):
-                out.append(f"agents: '{agent}' owns a scope but .claude/agents/{agent}.md is missing")
+                out.append(f"agents: '{agent}' owns a scope but "
+                           f"{self.agent_dir}/agents/{agent}.md is missing")
         for scope in self.scopes:
             if scope in self.checks_data:
                 continue
@@ -365,9 +371,9 @@ class Config:
                        "unspecified. Turn it on once the board predating the gate "
                        "has drained; `agile.py lint` names what still would fail.")
         for agent in sorted(AGENT_ALIASES):
-            if not os.path.isfile(os.path.join(self.root, ".claude", "agents", f"{agent}.md")):
+            if not os.path.isfile(os.path.join(self.root, self.agent_dir, "agents", f"{agent}.md")):
                 out.append(f"agents: '{agent}' is dispatched by the gate contract but "
-                           f".claude/agents/{agent}.md is missing - run `forge agents --force`")
+                           f"{self.agent_dir}/agents/{agent}.md is missing - run `forge agents --force`")
         for role, model in sorted(self.models.items()):
             if role not in MODEL_ROLES:
                 out.append(f"policy.models.{role}: '{role}' is not a model role "
@@ -501,8 +507,8 @@ def _cmd_doctor(cfg: Config) -> int:
     for p in problems:
         print(f"forge.json:{p}")
     if not problems:
-        print(f"doctor: clean - {len(cfg.scopes)} scope(s), {len(cfg.repos)} repo(s), "
-              f"{len(cfg.agents)} agent(s)")
+        print(f"doctor: clean - {cfg.runtime}, {len(cfg.scopes)} scope(s), "
+              f"{len(cfg.repos)} repo(s), {len(cfg.agents)} agent(s)")
     return 2 if problems else 0
 
 

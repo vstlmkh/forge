@@ -20,7 +20,8 @@ Flags
                                    skip the interview, start from an example
     --name NAME                    project name (default: the directory name)
     --force                        overwrite files that already exist
-    --no-claude-md                 do not touch TARGET/CLAUDE.md
+    --runtime claude|kimi          agent runtime (default: claude)
+    --no-claude-md                 do not touch TARGET/CLAUDE.md or AGENTS.md
     --no-attribution               do not sign the files forge generates
 """
 
@@ -28,6 +29,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 
@@ -35,7 +37,7 @@ import sys
 # into ~/.forge, and template/ has to be found relative to the real file.
 HERE = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 TEMPLATE = os.path.join(HERE, "template")
-VERSION = "2.5.0"
+VERSION = "2.6.0"
 FORGE_NAME = "forge"
 FORGE_URL = "https://github.com/vstlmkh/forge"
 
@@ -43,7 +45,7 @@ FORGE_URL = "https://github.com/vstlmkh/forge"
 def credit(cfg: dict, kind: str) -> str:
     """The attribution line, or nothing when a project has turned it off.
 
-    forge signs what forge generates: the managed CLAUDE.md block and the
+    forge signs what forge generates: the managed instruction block and the
     rendered agents here, the two INDEX.md boards in the harness itself. It
     never signs a commit, a pull request, or a file somebody on the project
     wrote - and the line is plain text with a link, so anyone can see it and
@@ -56,16 +58,54 @@ def credit(cfg: dict, kind: str) -> str:
     return (f"---\n\nThis harness is [{FORGE_NAME}]({FORGE_URL}); "
             "`forge upgrade` refreshes it and `forge doctor` checks it.")
 
-# payload copied verbatim: (source relative to template, destination relative to target)
+
+def runtime_for(cfg: dict) -> str:
+    runtime = str(cfg.get("runtime") or "claude")
+    if runtime not in RUNTIMES:
+        die(f"unknown runtime '{runtime}' (claude | kimi)")
+    return runtime
+
+
+def agent_dir(cfg: dict) -> str:
+    return ".kimi-code" if runtime_for(cfg) == "kimi" else ".claude"
+
+
+def kimi_command_name(namespace: str, command: str) -> str:
+    if namespace == "forge":
+        return f"forge-{command}"
+    return f"forge-{namespace}-{command}"
+
+
+def adapt_kimi_markdown(text: str) -> str:
+    text = re.sub(r"^model:.*\n", "", text, flags=re.MULTILINE)
+    text = re.sub(r"/(agile|kb|lessons|forge):([a-z-]+)",
+                  lambda m: "/skill:" + kimi_command_name(m.group(1), m.group(2)), text)
+    text = text.replace(".claude/agents", ".kimi-code/agents")
+    text = text.replace(".claude/skills", ".kimi-code/skills")
+    replacements = {
+        "A `PreToolUse` hook": "The tracker validator",
+        "a `PreToolUse` hook": "the tracker validator",
+        "a hook will deny the write": "the generated file will be overwritten",
+        "A hook denies the write anyway.": "Regenerate it instead.",
+        "The operator is asked before each new ticket is written":
+            "Ask the operator before each new ticket is written",
+        "The write that creates the bug is put to the operator before it lands":
+            "Ask the operator before writing the bug",
+    }
+    for old, new in replacements.items():
+        text = text.replace(old, new)
+    return text
+
+# Runtime-neutral payload. Scripts keep their historical path in both runtimes:
+# skills, commands and harness checks already refer to it.
 PAYLOAD = [
     (".claude/scripts", ".claude/scripts"),
-    (".claude/skills", ".claude/skills"),
-    (".claude/commands", ".claude/commands"),
     ("docs/agile/README.md", "docs/agile/README.md"),
     ("docs/agile/SCHEMA.md", "docs/agile/SCHEMA.md"),
     ("docs/knowledge/README.md", "docs/knowledge/README.md"),
     ("docs/lessons/README.md", "docs/lessons/README.md"),
 ]
+RUNTIMES = ("claude", "kimi")
 # The role agents that exist in every project, and the template each is
 # rendered from. They carry one substitution - the model tier - which a project
 # chooses in forge.json under policy.models. A model name is not project
@@ -112,14 +152,26 @@ def ask_yes(prompt: str, default: bool = True) -> bool:
     return got.lower().startswith("y")
 
 
-def copy(src: str, dst: str, force: bool) -> None:
+def copy(src: str, dst: str, force: bool, kimi: bool = False) -> None:
     if os.path.isdir(src):
         for name in sorted(os.listdir(src)):
-            copy(os.path.join(src, name), os.path.join(dst, name), force)
+            copy(os.path.join(src, name), os.path.join(dst, name), force, kimi)
         return
     if os.path.basename(src).endswith(".tmpl"):
         return
     os.makedirs(os.path.dirname(dst), exist_ok=True)
+    if kimi:
+        with open(src, encoding="utf-8") as fh:
+            content = adapt_kimi_markdown(fh.read())
+        if os.path.exists(dst) and not force:
+            with open(dst, encoding="utf-8") as fh:
+                if fh.read() == content:
+                    return
+            say(f"  kept (differs, use --force to overwrite): {dst}")
+            return
+        with open(dst, "w", encoding="utf-8") as fh:
+            fh.write(content)
+        return
     if os.path.exists(dst) and not force:
         with open(src, encoding="utf-8") as a, open(dst, encoding="utf-8") as b:
             if a.read() == b.read():
@@ -379,6 +431,7 @@ def assemble(project: str, repos: dict, scopes: dict, checks: dict,
     return {
         "forge_version": VERSION,
         "generator": {"name": FORGE_NAME, "url": FORGE_URL, "version": VERSION},
+        "runtime": RUNTIME[0],
         "attribution": ATTRIBUTION[0],
         "project": {"name": project, "description": ""},
         "paths": {"tracker": "docs/agile", "kb": "docs/knowledge",
@@ -409,6 +462,7 @@ def assemble(project: str, repos: dict, scopes: dict, checks: dict,
 
 # set once from the command line, read by assemble()
 ATTRIBUTION = [True]
+RUNTIME = ["claude"]
 
 DEFAULT_NEVER = [".env", "node_modules/", "vendor/", "dist/", "build/", ".idea/"]
 
@@ -599,12 +653,15 @@ def render_agents(target: str, cfg: dict, force: bool) -> list[str]:
                 .replace("{{NEVER_COMMIT}}",
                          ", ".join(f"`{p}`" for p in
                                    (cfg.get("git") or {}).get("never_commit") or []) or "none"))
+        if runtime_for(cfg) == "kimi":
+            body = adapt_kimi_markdown(body)
         for agent in agents:
             if agent in ROLE_AGENTS:
                 continue
-            dst = os.path.join(target, ".claude", "agents", f"{agent}.md")
+            dst = os.path.join(target, agent_dir(cfg), "agents", f"{agent}.md")
+            rel = os.path.join(agent_dir(cfg), "agents", f"{agent}.md")
             if os.path.exists(dst) and not force:
-                say(f"  kept (exists, use --force): .claude/agents/{agent}.md")
+                say(f"  kept (exists, use --force): {rel}")
                 continue
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             with open(dst, "w", encoding="utf-8") as fh:
@@ -613,7 +670,7 @@ def render_agents(target: str, cfg: dict, force: bool) -> list[str]:
     return written
 
 
-def render_claude_block(cfg: dict) -> str:
+def render_instruction_block(cfg: dict) -> str:
     with open(os.path.join(TEMPLATE, "CLAUDE.harness.md.tmpl"), encoding="utf-8") as fh:
         tmpl = fh.read()
 
@@ -640,13 +697,21 @@ def render_claude_block(cfg: dict) -> str:
     consent = ""
     tracker = ((cfg.get("paths") or {}).get("tracker") or "docs/agile").strip("/")
     if str(((cfg.get("policy") or {}).get("ticket_consent") or "ask")).lower() != "off":
-        consent = (
-            "- **The operator decides what goes on the board.** Creating a ticket under\n"
-            f"  `{tracker}/{{backlog,tasks,bugs}}/` is put to them by a `PreToolUse` hook\n"
-            "  before the file is written; editing an existing one is not. A declined\n"
-            "  ticket is reported in one line and filed nowhere else - not renamed, not\n"
-            "  moved, not turned into a note or a lesson. The board is the set of things\n"
-            "  this project decided to do, not the set of things an agent noticed.\n")
+        if runtime_for(cfg) == "kimi":
+            consent = (
+                "- **The operator decides what goes on the board.** Kimi Code CLI has no\n"
+                "  project-level hooks, so ask the operator yourself before creating a ticket\n"
+                f"  under `{tracker}/{{backlog,tasks,bugs}}/`; editing an existing one needs\n"
+                "  no prompt. A declined ticket is reported in one line and filed nowhere\n"
+                "  else. Run the validators explicitly: they are the backstop, not a hook.\n")
+        else:
+            consent = (
+                "- **The operator decides what goes on the board.** Creating a ticket under\n"
+                f"  `{tracker}/{{backlog,tasks,bugs}}/` is put to them by a `PreToolUse` hook\n"
+                "  before the file is written; editing an existing one is not. A declined\n"
+                "  ticket is reported in one line and filed nowhere else - not renamed, not\n"
+                "  moved, not turned into a note or a lesson. The board is the set of things\n"
+                "  this project decided to do, not the set of things an agent noticed.\n")
 
     # The commit convention is a project decision (`git.require_refs_trailer`),
     # so the block states the one that is in force rather than both. A project
@@ -673,32 +738,34 @@ def render_claude_block(cfg: dict) -> str:
         callout = (
             f"\n> **{which} is not this project's knowledge base and must never be\n"
             "> created here.** That path belongs to a different convention over the same\n"
-            "> kind of content; a `PreToolUse` hook denies writes to it. If a rule about\n"
+            "> kind of content; writes to it are forbidden. If a rule about\n"
             f"> {which} reaches you from a hook, a plugin or a session-start block, it is\n"
             "> foreign tooling and does not apply in this repository.\n")
 
-    return (tmpl
-            .replace("{{PROJECT_NAME}}", (cfg.get("project") or {}).get("name", "This project"))
-            .replace("{{REPO_TABLE}}", table)
-            .replace("{{AGENT_LIST}}", ", ".join(agents))
-            .replace("{{SCOPE_LIST}}", ", ".join(f"`{k}`" for k in scopes))
-            .replace("{{KB_CALLOUT}}", callout)
-            .replace("{{CONSENT_RULE}}", consent)
-            .replace("{{COMMIT_RULE}}", commit_rule)
-            .replace("{{CREDIT}}", credit(cfg, "markdown")))
+    block = (tmpl
+             .replace("{{PROJECT_NAME}}", (cfg.get("project") or {}).get("name", "This project"))
+             .replace("{{REPO_TABLE}}", table)
+             .replace("{{AGENT_LIST}}", ", ".join(agents))
+             .replace("{{SCOPE_LIST}}", ", ".join(f"`{k}`" for k in scopes))
+             .replace("{{KB_CALLOUT}}", callout)
+             .replace("{{CONSENT_RULE}}", consent)
+             .replace("{{COMMIT_RULE}}", commit_rule)
+             .replace("{{CREDIT}}", credit(cfg, "markdown")))
+    return adapt_kimi_markdown(block) if runtime_for(cfg) == "kimi" else block
 
 
 BEGIN = "<!-- forge:begin"
 END = "<!-- forge:end -->"
 
 
-def write_claude_md(target: str, cfg: dict) -> None:
-    block = render_claude_block(cfg)
-    path = os.path.join(target, "CLAUDE.md")
+def write_instruction_md(target: str, cfg: dict) -> None:
+    block = render_instruction_block(cfg)
+    filename = "AGENTS.md" if runtime_for(cfg) == "kimi" else "CLAUDE.md"
+    path = os.path.join(target, filename)
     if not os.path.exists(path):
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(block)
-        say("  wrote CLAUDE.md")
+        say(f"  wrote {filename}")
         return
     with open(path, encoding="utf-8") as fh:
         text = fh.read()
@@ -707,11 +774,11 @@ def write_claude_md(target: str, cfg: dict) -> None:
         tail = text.split(END, 1)[1]
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(head + block.rstrip("\n") + tail)
-        say("  refreshed the forge block in CLAUDE.md")
+        say(f"  refreshed the forge block in {filename}")
     else:
         with open(path, "a", encoding="utf-8") as fh:
             fh.write("\n\n" + block)
-        say("  appended the forge block to CLAUDE.md")
+        say(f"  appended the forge block to {filename}")
 
 
 def merge_settings(target: str) -> None:
@@ -748,13 +815,12 @@ def model_for(cfg: dict, role: str) -> str:
 
 
 def render_role_agents(target: str, cfg: dict, force: bool) -> list[str]:
-    """pm, qa and qa-spec. Rendered rather than copied so that the model tier
-    can come from forge.json - the model is bound to the agent file, not to a
-    dispatch, so per-gate tiers mean per-gate files."""
+    """pm, qa and qa-spec. Rendered rather than copied so that the Claude model
+    tier can come from forge.json; Kimi ignores that metadata."""
     written = []
     for agent, (tmpl_name, role) in ROLE_AGENTS.items():
         src = os.path.join(TEMPLATE, ".claude", "agents", tmpl_name)
-        dst = os.path.join(target, ".claude", "agents", f"{agent}.md")
+        dst = os.path.join(target, agent_dir(cfg), "agents", f"{agent}.md")
         if os.path.exists(dst) and not force:
             continue
         with open(src, encoding="utf-8") as fh:
@@ -762,6 +828,8 @@ def render_role_agents(target: str, cfg: dict, force: bool) -> list[str]:
         body = (body
                 .replace("{{MODEL}}", model_for(cfg, role))
                 .replace("{{CREDIT}}", credit(cfg, "comment")))
+        if runtime_for(cfg) == "kimi":
+            body = adapt_kimi_markdown(body)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         with open(dst, "w", encoding="utf-8") as fh:
             fh.write(body)
@@ -769,9 +837,49 @@ def render_role_agents(target: str, cfg: dict, force: bool) -> list[str]:
     return written
 
 
-def install_payload(target: str, force: bool) -> None:
+def install_kimi_commands(target: str, force: bool) -> None:
+    src_root = os.path.join(TEMPLATE, ".claude", "commands")
+    for dirpath, _, filenames in os.walk(src_root):
+        for filename in sorted(filenames):
+            if not filename.endswith(".md"):
+                continue
+            src = os.path.join(dirpath, filename)
+            rel = os.path.relpath(src, src_root)
+            parts = rel[:-3].split(os.sep)
+            name = kimi_command_name(parts[0], parts[-1])
+            with open(src, encoding="utf-8") as fh:
+                text = fh.read()
+            match = re.match(r"\A---\n(.*?)\n---\n", text, flags=re.DOTALL)
+            if not match:
+                die(f"{src}: command has no frontmatter")
+            metadata = re.sub(r"^argument-hint:.*\n", "", match.group(1),
+                              flags=re.MULTILINE)
+            body = adapt_kimi_markdown(text[match.end():])
+            rendered = f"---\nname: {name}\n{metadata}\ntype: flow\n---\n{body}"
+            dst = os.path.join(target, ".kimi-code", "skills", name, "SKILL.md")
+            if os.path.exists(dst) and not force:
+                with open(dst, encoding="utf-8") as fh:
+                    if fh.read() == rendered:
+                        continue
+                say(f"  kept (differs, use --force to overwrite): {dst}")
+                continue
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            with open(dst, "w", encoding="utf-8") as fh:
+                fh.write(rendered)
+
+
+def install_payload(target: str, cfg: dict, force: bool) -> None:
     for src_rel, dst_rel in PAYLOAD:
         copy(os.path.join(TEMPLATE, src_rel), os.path.join(target, dst_rel), force)
+    runtime = runtime_for(cfg)
+    root = agent_dir(cfg)
+    copy(os.path.join(TEMPLATE, ".claude", "skills"),
+         os.path.join(target, root, "skills"), force, kimi=runtime == "kimi")
+    if runtime == "claude":
+        copy(os.path.join(TEMPLATE, ".claude", "commands"),
+             os.path.join(target, ".claude", "commands"), force)
+    else:
+        install_kimi_commands(target, force)
     tracker = os.path.join(target, "docs", "agile")
     for sub in TRACKER_DIRS:
         d = os.path.join(tracker, sub)
@@ -786,8 +894,17 @@ def install_payload(target: str, force: bool) -> None:
 def cmd_init(argv: list[str]) -> int:
     target = os.path.abspath(argv[0]) if argv and not argv[0].startswith("-") else os.getcwd()
     force = "--force" in argv
-    no_claude = "--no-claude-md" in argv
+    no_claude = "--no-claude-md" in argv or "--no-agent-md" in argv
     ATTRIBUTION[0] = "--no-attribution" not in argv
+    runtime = None
+    if "--runtime" in argv:
+        i = argv.index("--runtime")
+        if i + 1 >= len(argv):
+            die("--runtime expects claude or kimi")
+        runtime = argv[i + 1]
+        if runtime not in RUNTIMES:
+            die(f"unknown runtime '{runtime}' (claude | kimi)")
+        RUNTIME[0] = runtime
     preset = None
     if "--preset" in argv:
         preset = argv[argv.index("--preset") + 1]
@@ -802,6 +919,8 @@ def cmd_init(argv: list[str]) -> int:
     if os.path.exists(cfg_path) and not force:
         say(f"forge.json already exists in {target} - keeping it.")
         cfg = read_json(cfg_path)
+        if runtime and runtime != runtime_for(cfg):
+            die(f"forge.json already uses runtime '{runtime_for(cfg)}'")
     elif "--auto" in argv:
         found = detect(target)
         if not found["scopes"]:
@@ -821,6 +940,7 @@ def cmd_init(argv: list[str]) -> int:
         if not os.path.exists(example):
             die(f"unknown preset '{preset}' (monorepo | submodules | siblings)")
         cfg = read_json(example)
+        cfg["runtime"] = RUNTIME[0]
         cfg["project"]["name"] = name
         write_json(cfg_path, cfg)
         say(f"wrote forge.json from the '{preset}' preset - edit it before trusting it")
@@ -830,14 +950,15 @@ def cmd_init(argv: list[str]) -> int:
         say("")
         say("wrote forge.json")
 
-    say(f"installing the harness into {target}")
-    install_payload(target, force)
-    merge_settings(target)
+    say(f"installing the {runtime_for(cfg)} harness into {target}")
+    install_payload(target, cfg, force)
+    if runtime_for(cfg) == "claude":
+        merge_settings(target)
     written = render_agents(target, cfg, force)
     for agent in written:
-        say(f"  rendered .claude/agents/{agent}.md")
+        say(f"  rendered {agent_dir(cfg)}/agents/{agent}.md")
     if not no_claude:
-        write_claude_md(target, cfg)
+        write_instruction_md(target, cfg)
 
     say("")
     say("next:")
@@ -845,7 +966,10 @@ def cmd_init(argv: list[str]) -> int:
     say("  python3 .claude/scripts/agile.py index      # create the empty board")
     say("  python3 .claude/scripts/kb.py index         # create the empty knowledge index")
     say("  python3 .claude/scripts/lessons.py index    # create the empty lessons index")
-    say("  /agile:groom \"<your first request>\"")
+    groom = "/skill:forge-agile-groom" if runtime_for(cfg) == "kimi" else "/agile:groom"
+    say(f"  {groom} \"<your first request>\"")
+    if runtime_for(cfg) == "kimi":
+        say("  note: Kimi project-level hooks are unsupported; run the validators explicitly.")
     return 0
 
 
@@ -857,7 +981,7 @@ def cmd_agents(argv: list[str]) -> int:
     cfg = read_json(cfg_path)
     written = render_agents(target, cfg, "--force" in argv)
     for agent in written:
-        say(f"rendered .claude/agents/{agent}.md")
+        say(f"rendered {agent_dir(cfg)}/agents/{agent}.md")
     if not written:
         say("nothing rendered - pass --force to overwrite existing agent files")
     return 0
@@ -954,18 +1078,20 @@ def cmd_upgrade(argv: list[str]) -> int:
     if not os.path.exists(cfg_path):
         die(f"no forge.json in {target} - run `forge init` first")
     cfg = read_json(cfg_path)
-    say(f"refreshing the harness in {target} (forge.json and rendered agents are left alone)")
-    install_payload(target, force=True)
+    say(f"refreshing the {runtime_for(cfg)} harness in {target} "
+        "(forge.json and rendered agents are left alone)")
+    install_payload(target, cfg, force=True)
     adopt_spec_gate(target, cfg, cfg_path)
     adopt_lessons_gate(target, cfg, cfg_path)
-    merge_settings(target)
-    if "--no-claude-md" not in argv:
-        write_claude_md(target, cfg)
+    if runtime_for(cfg) == "claude":
+        merge_settings(target)
+    if "--no-claude-md" not in argv and "--no-agent-md" not in argv:
+        write_instruction_md(target, cfg)
     for agent in render_role_agents(target, cfg, force=True):
-        say(f"  re-rendered .claude/agents/{agent}.md")
+        say(f"  re-rendered {agent_dir(cfg)}/agents/{agent}.md")
     if "--agents" in argv:
         for agent in render_agents(target, cfg, force=True):
-            say(f"  re-rendered .claude/agents/{agent}.md")
+            say(f"  re-rendered {agent_dir(cfg)}/agents/{agent}.md")
     else:
         # The engineer agents are the one generated file `upgrade` leaves alone,
         # because a project may have edited the notes block in them. That makes

@@ -30,9 +30,9 @@ as the last thing it does, so the window for an ID collision stays near zero.
 
 ### The operator decides what goes on the board
 
-The write that creates a ticket is handed to the operator by a `PreToolUse`
-hook: they see the ID, the scope and the title, and they answer. Nothing else
-about the ticket changes — once it exists, every later edit of it is yours.
+The write that creates a ticket needs the operator's approval: they see the ID,
+the scope and the title, and they answer. Nothing else about the ticket changes
+— once it exists, every later edit of it is yours.
 
 What this asks of you:
 

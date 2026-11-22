@@ -155,8 +155,8 @@ A knowledge-base note rides along with the commit for the ticket that produced
 it. A note that belongs to no ticket (an audit, a correction found in passing)
 gets its own commit: `docs(kb): records the stripe webhook ordering quirk`.
 
-Neither `INDEX.md` ever gets its own commit. The `Stop` hook regenerates them and
-they ride along with whichever of the three is being made.
+Neither `INDEX.md` ever gets its own commit. Regenerate them with the matching
+`index` command; they ride along with whichever of the three is being made.
 
 **Kinds 1 and 2 must leave the submodule pointers untouched.** Verify before
 committing:

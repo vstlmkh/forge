@@ -40,6 +40,13 @@ Everything project-specific is read at runtime from `forge.json`:
 - `template/.claude/agents/_engineer.md.tmpl` is rendered per scope by
   `bin/forge`, and it is the only file with `{{PLACEHOLDERS}}`.
 
+`runtime` in `forge.json` selects Claude Code (the default) or Kimi Code CLI.
+The runtime-neutral scripts stay in `.claude/scripts/` for both. `bin/forge`
+renders agent-facing files into `.claude/` or `.kimi-code/` and adapts the shared
+Markdown templates for Kimi; do not fork the harness into two template trees.
+Kimi has no project-level hooks, so its installation must not write global Kimi
+configuration or claim that those hooks are active.
+
 If you find yourself writing "backend" or "npm" into a file under `template/`,
 it belongs in `forge.json` or in the engineer template instead. The two
 `forge.example.*.json` files are where concrete stacks are allowed to appear.

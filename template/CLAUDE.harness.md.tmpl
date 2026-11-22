@@ -128,8 +128,8 @@ means the gate did not land whatever the report said.
 
 - **Every `INDEX.md` is generated.** Never edit `docs/agile/INDEX.md`,
   `docs/knowledge/INDEX.md` or `docs/lessons/INDEX.md`. Change the ticket, the
-  note or the lesson and let the `index` commands regenerate them. A hook denies
-  the write anyway.
+  note or the lesson and let the `index` commands regenerate them. Never hand-edit
+  the generated file.
 - **Every task and bug carries `spec:` and `docs:`.** A `PreToolUse` hook
   refuses a new ticket missing either, because those two fields are what make
   the grilling step and the consult step happen at all. Each has a waiver —

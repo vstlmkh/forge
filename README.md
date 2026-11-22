@@ -74,6 +74,31 @@ forge init --auto   # install the harness from exactly that, asking nothing
 Every command works through `npx @vstlmkh/forge …` just as well, if you would
 rather not install anything.
 
+### Choose the agent runtime
+
+Claude Code remains the default. Select Kimi Code CLI at install time:
+
+```bash
+forge init --auto                         # Claude Code: .claude/, CLAUDE.md
+forge init --auto --runtime kimi          # Kimi Code CLI: .kimi-code/, AGENTS.md
+```
+
+The choice is recorded as `runtime` in `forge.json` and is honoured by `agents`,
+`upgrade` and `doctor`. Both runtimes share the same Python scripts under
+`.claude/scripts/`; that path is an implementation detail kept stable so the
+installed harness and existing configurations do not need two script locations.
+
+Kimi discovers the role agents in `.kimi-code/agents/` and operating skills in
+`.kimi-code/skills/`. Forge commands become manual Kimi skills: `/agile:work`
+becomes `/skill:forge-agile-work`, `/kb:consult` becomes
+`/skill:forge-kb-consult`, and `/forge:doctor` becomes `/skill:forge-doctor`.
+
+Kimi Code CLI does not support project-level hook configuration, so a Kimi
+install does not write `.claude/settings.json` or change the user-level Kimi
+`config.toml`. Ask for ticket consent as instructed by `AGENTS.md`, run the
+`lint` and `index` commands explicitly, and use `doctor` as the integrity check.
+The six gates, handoff payloads and validators are the same in both runtimes.
+
 `detect` reads `.gitmodules`, then looks for `package.json`, `pyproject.toml`,
 `composer.json`, `go.mod`, `Cargo.toml` and `pubspec.yaml` — including one level
 inside a submodule, where deployment repositories usually keep the application.
@@ -100,7 +125,11 @@ touched.
 | `.claude/skills/` | the operating rules: artifacts, grooming, git, Definition of Done, knowledge, lessons |
 | `.claude/commands/` | `/agile:*`, `/kb:*`, `/lessons:*`, `/forge:doctor` |
 | `.claude/scripts/` | `agile.py`, `kb.py`, `lessons.py`, `forge.py` and five hooks — stdlib-only Python 3, no dependencies |
-| `forge.json` | **the only project-specific file**: repositories, scopes, owning agents, and the Definition-of-Done matrix |
+| `forge.json` | **the only project-specific file**: runtime, repositories, scopes, owning agents, and the Definition-of-Done matrix |
+
+For `--runtime kimi`, the `.claude/agents/`, `.claude/skills/` and
+`.claude/commands/` rows live under `.kimi-code/` instead, with commands exposed
+as skills. Scripts and all four records keep the paths above.
 
 ## The cycle it enforces
 

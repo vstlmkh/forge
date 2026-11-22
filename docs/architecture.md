@@ -35,6 +35,30 @@ forge.json ──► forge.py ──► agile.py   ──► docs/agile/INDEX.md
                          the CLAUDE.md block
 ```
 
+### Agent runtimes
+
+`forge.json` selects `runtime: claude` (the default, including older configs) or
+`runtime: kimi`. The tracker, knowledge base, lessons and Python scripts are
+identical in both. Scripts stay at `.claude/scripts/` in a Kimi installation as
+well: moving them would duplicate every script reference without making the
+harness more reusable.
+
+Only the agent-facing surface differs. Claude receives `.claude/agents/`,
+`.claude/skills/`, `.claude/commands/`, `.claude/settings.json` and a managed
+`CLAUDE.md` block. Kimi receives `.kimi-code/agents/`, `.kimi-code/skills/` and a
+managed `AGENTS.md` block. Each Claude command is rendered as a directory-form,
+manual Kimi skill (`type: flow`), so `/agile:work` becomes
+`/skill:forge-agile-work`. The original templates remain the single source of
+the workflow; `bin/forge` adapts paths, command names and unsupported model
+metadata while rendering.
+
+Kimi Code CLI supports hooks only in the user-level `config.toml`, not in a
+project-level file. Forge therefore installs no hooks for Kimi and never edits
+that global config. The same validators and `handback` checks remain available,
+but agents run `lint` and `index` explicitly instead of relying on automatic
+hook execution. `forge doctor` checks agent files in the selected runtime's
+directory.
+
 `agile.py` owns the frontmatter parser — a deliberately restricted YAML subset:
 flat keys, flat lists, nothing nested. `kb.py` and `lessons.py` import it, so
 every record speaks the same dialect and a note cannot drift into syntax the

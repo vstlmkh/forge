@@ -57,8 +57,8 @@ why does not close. Load `project-knowledge` for what goes in a note and when.
 ## Never edit INDEX.md
 
 Neither of them — the tracker's nor the knowledge base's. Both are regenerated
-from their sources. A `PreToolUse` hook denies writes to them, and a `Stop` hook
-regenerates both once per turn. If you find yourself wanting to edit the board,
+from their sources. Never write to them directly: run `agile.py index` or
+`kb.py index` after changing their sources. If you find yourself wanting to edit the board,
 edit the ticket instead. On a merge conflict in `INDEX.md`, take either side and
 re-run `agile.py index`.
 

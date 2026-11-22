@@ -138,8 +138,8 @@ docs: []
 docs_waiver: NO-DOCS (config-only change; no rule, behaviour or decision established)
 ```
 
-Invariant 15 in `SCHEMA.md` makes one of the two mandatory by `review`, and a
-`PreToolUse` hook refuses a brand-new ticket that has no `docs:` field at all.
+Invariant 15 in `SCHEMA.md` makes one of the two mandatory by `review`, and
+`agile.py lint` rejects a brand-new ticket that has no `docs:` field at all.
 This is the same idiom as `NO-TEST` and `SKIPPED`: the framework does not demand
 that everything be documented, it demands that a decision not to document be
 visible and argued.

@@ -44,7 +44,7 @@ is not honest is waiving a ticket that went backwards:
 
 Whoever **takes** that edge files the lesson, at the moment they take it. They
 are the only one who still knows why; by gate 5 it has decayed into one line of
-`## Log`. A hook will say so at the edit itself.
+`## Log`. Record the lesson at that edit, not at a later gate.
 
 ## Confirm before you file
 
