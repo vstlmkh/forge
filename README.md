@@ -76,15 +76,17 @@ rather not install anything.
 
 ### Choose the agent runtime
 
-Claude Code remains the default. Select Kimi Code CLI at install time:
+Claude Code remains the default. Select Kimi Code CLI or Hermes Agent at
+install time:
 
 ```bash
 forge init --auto                         # Claude Code: .claude/, CLAUDE.md
 forge init --auto --runtime kimi          # Kimi Code CLI: .kimi-code/, AGENTS.md
+forge init --auto --runtime hermes        # Hermes Agent: .hermes/, AGENTS.md
 ```
 
 The choice is recorded as `runtime` in `forge.json` and is honoured by `agents`,
-`upgrade` and `doctor`. Both runtimes share the same Python scripts under
+`upgrade` and `doctor`. All runtimes share the same Python scripts under
 `.claude/scripts/`; that path is an implementation detail kept stable so the
 installed harness and existing configurations do not need two script locations.
 
@@ -93,11 +95,20 @@ Kimi discovers the role agents in `.kimi-code/agents/` and operating skills in
 becomes `/skill:forge-agile-work`, `/kb:consult` becomes
 `/skill:forge-kb-consult`, and `/forge:doctor` becomes `/skill:forge-doctor`.
 
-Kimi Code CLI does not support project-level hook configuration, so a Kimi
-install does not write `.claude/settings.json` or change the user-level Kimi
-`config.toml`. Ask for ticket consent as instructed by `AGENTS.md`, run the
-`lint` and `index` commands explicitly, and use `doctor` as the integrity check.
-The six gates, handoff payloads and validators are the same in both runtimes.
+Hermes discovers the operating skills in `.hermes/skills/` and the role briefs
+in `.hermes/agents/`, and the managed block lands in `AGENTS.md`. Forge
+commands become repo-local Hermes skills — `/agile:work` becomes
+`forge-agile-work`, loaded by name — and a gate is dispatched with
+`delegate_task`: the `handoff` payload as the goal, the agent's brief as the
+context. Repo-local skills load only after `hermes skills trust` has been run
+once in the clone; the `AGENTS.md` block says so.
+
+Kimi Code CLI and Hermes both lack project-level write hooks, so neither
+install writes `.claude/settings.json` or changes any global configuration.
+Ask for ticket consent as instructed by `AGENTS.md`, run the `lint` and
+`index` commands explicitly, and use `doctor` as the integrity check.
+The six gates, handoff payloads and validators are the same in all three
+runtimes.
 
 `detect` reads `.gitmodules`, then looks for `package.json`, `pyproject.toml`,
 `composer.json`, `go.mod`, `Cargo.toml` and `pubspec.yaml` — including one level
@@ -129,7 +140,9 @@ touched.
 
 For `--runtime kimi`, the `.claude/agents/`, `.claude/skills/` and
 `.claude/commands/` rows live under `.kimi-code/` instead, with commands exposed
-as skills. Scripts and all four records keep the paths above.
+as skills. For `--runtime hermes` they live under `.hermes/`, with commands
+exposed as skills and agents as delegation briefs. Scripts and all four records
+keep the paths above.
 
 ## The cycle it enforces
 

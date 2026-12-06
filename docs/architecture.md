@@ -37,26 +37,33 @@ forge.json ──► forge.py ──► agile.py   ──► docs/agile/INDEX.md
 
 ### Agent runtimes
 
-`forge.json` selects `runtime: claude` (the default, including older configs) or
-`runtime: kimi`. The tracker, knowledge base, lessons and Python scripts are
-identical in both. Scripts stay at `.claude/scripts/` in a Kimi installation as
-well: moving them would duplicate every script reference without making the
-harness more reusable.
+`forge.json` selects `runtime: claude` (the default, including older configs),
+`runtime: kimi` or `runtime: hermes`. The tracker, knowledge base, lessons and
+Python scripts are identical in all three. Scripts stay at `.claude/scripts/`
+in a Kimi or Hermes installation as well: moving them would duplicate every
+script reference without making the harness more reusable.
 
 Only the agent-facing surface differs. Claude receives `.claude/agents/`,
 `.claude/skills/`, `.claude/commands/`, `.claude/settings.json` and a managed
 `CLAUDE.md` block. Kimi receives `.kimi-code/agents/`, `.kimi-code/skills/` and a
 managed `AGENTS.md` block. Each Claude command is rendered as a directory-form,
 manual Kimi skill (`type: flow`), so `/agile:work` becomes
-`/skill:forge-agile-work`. The original templates remain the single source of
-the workflow; `bin/forge` adapts paths, command names and unsupported model
-metadata while rendering.
+`/skill:forge-agile-work`. Hermes receives `.hermes/agents/`, `.hermes/skills/`
+and a managed `AGENTS.md` block: Hermes has no subagent files, so the role
+agents land as briefs the orchestrator hands to `delegate_task` as context,
+with the `handoff` payload as the goal, and each command becomes a repo-local
+skill loaded by name. Hermes loads repo-local skills only after
+`hermes skills trust` has been run once in the clone, which the managed block
+states. The original templates remain the single source of the workflow;
+`bin/forge` adapts paths, command names and unsupported model metadata while
+rendering.
 
 Kimi Code CLI supports hooks only in the user-level `config.toml`, not in a
-project-level file. Forge therefore installs no hooks for Kimi and never edits
-that global config. The same validators and `handback` checks remain available,
-but agents run `lint` and `index` explicitly instead of relying on automatic
-hook execution. `forge doctor` checks agent files in the selected runtime's
+project-level file, and Hermes has no project-level write hooks at all. Forge
+therefore installs no hooks for either and never edits global configuration.
+The same validators and `handback` checks remain available, but agents run
+`lint` and `index` explicitly instead of relying on automatic hook
+execution. `forge doctor` checks agent files in the selected runtime's
 directory.
 
 `agile.py` owns the frontmatter parser — a deliberately restricted YAML subset:

@@ -40,11 +40,12 @@ Everything project-specific is read at runtime from `forge.json`:
 - `template/.claude/agents/_engineer.md.tmpl` is rendered per scope by
   `bin/forge`, and it is the only file with `{{PLACEHOLDERS}}`.
 
-`runtime` in `forge.json` selects Claude Code (the default) or Kimi Code CLI.
-The runtime-neutral scripts stay in `.claude/scripts/` for both. `bin/forge`
-renders agent-facing files into `.claude/` or `.kimi-code/` and adapts the shared
-Markdown templates for Kimi; do not fork the harness into two template trees.
-Kimi has no project-level hooks, so its installation must not write global Kimi
+`runtime` in `forge.json` selects Claude Code (the default), Kimi Code CLI or
+Hermes Agent. The runtime-neutral scripts stay in `.claude/scripts/` for all
+three. `bin/forge` renders agent-facing files into `.claude/`, `.kimi-code/` or
+`.hermes/` and adapts the shared Markdown templates for Kimi and Hermes; do not
+fork the harness into separate template trees. Kimi and Hermes have no
+project-level write hooks, so their installations must not write global
 configuration or claim that those hooks are active.
 
 If you find yourself writing "backend" or "npm" into a file under `template/`,

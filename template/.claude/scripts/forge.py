@@ -19,7 +19,7 @@ import os
 import sys
 
 CONFIG_NAME = "forge.json"
-RUNTIMES = ("claude", "kimi")
+RUNTIMES = ("claude", "kimi", "hermes")
 
 # Attribution. forge signs the files it generates itself - the two INDEX.md
 # boards, the managed CLAUDE.md block, the rendered agents - and nothing else:
@@ -156,7 +156,12 @@ class Config:
         self.project_description = str(project.get("description") or "")
         self.forge_version = str(data.get("forge_version") or "0")
         self.runtime = str(data.get("runtime") or "claude")
-        self.agent_dir = ".kimi-code" if self.runtime == "kimi" else ".claude"
+        if self.runtime == "kimi":
+            self.agent_dir = ".kimi-code"
+        elif self.runtime == "hermes":
+            self.agent_dir = ".hermes"
+        else:
+            self.agent_dir = ".claude"
 
         paths = {**DEFAULT_PATHS, **(data.get("paths") or {})}
         self.tracker_rel = paths["tracker"].strip("/")

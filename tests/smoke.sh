@@ -758,6 +758,71 @@ git -C "$KIMI" commit -qm 'test: installs Kimi harness'
   && ok "a second Kimi upgrade has zero diff" || bad "Kimi upgrade is not idempotent"
 rm -rf "$KIMI"
 
+echo "== Hermes runtime"
+HERMES="$WORK/../forge-smoke-hermes-$$"
+rm -rf "$HERMES"; mkdir -p "$HERMES/apps/web"
+git -C "$HERMES" init -q
+git -C "$HERMES" config user.email forge@example.com
+git -C "$HERMES" config user.name forge
+echo '{"name":"w","scripts":{"test":"jest"}}' > "$HERMES/apps/web/package.json"
+"$FORGE/bin/forge" init "$HERMES" --auto --runtime hermes --name HermesSmoke >/dev/null 2>&1
+[ "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["runtime"])' "$HERMES/forge.json")" = "hermes" ] \
+  && ok "--runtime hermes is recorded in forge.json" || bad "Hermes runtime was not recorded"
+[ -f "$HERMES/AGENTS.md" ] && [ ! -e "$HERMES/CLAUDE.md" ] \
+  && ok "Hermes writes AGENTS.md instead of CLAUDE.md" || bad "Hermes instruction file is wrong"
+for a in pm qa qa-spec web-engineer; do
+  [ -f "$HERMES/.hermes/agents/$a.md" ] && ok "Hermes renders $a" || bad "Hermes did not render $a"
+done
+[ -f "$HERMES/.hermes/skills/project-knowledge/SKILL.md" ] \
+  && ok "Hermes installs the operating skills" || bad "Hermes operating skills are missing"
+[ -f "$HERMES/.hermes/skills/forge-agile-work/SKILL.md" ] \
+  && ok "Claude commands become Hermes skills" || bad "Hermes work command is missing"
+grep -q '^name: forge-agile-work$' "$HERMES/.hermes/skills/forge-agile-work/SKILL.md" \
+  && grep -q '^description: ' "$HERMES/.hermes/skills/forge-agile-work/SKILL.md" \
+  && ok "Hermes command skills have native frontmatter" || bad "Hermes command frontmatter is invalid"
+if grep -q -e '^type:' -e '^model:' -e '^tools:' -e 'argument-hint' "$HERMES/.hermes/skills/forge-agile-work/SKILL.md" \
+     || grep -q -e '^model:' -e '^tools:' "$HERMES/.hermes/agents/pm.md"
+then bad "Hermes files kept Claude/Kimi-only metadata"
+else ok "Hermes files omit unsupported metadata"; fi
+grep -q '\$ARGUMENTS' "$HERMES/.hermes/skills/forge-agile-work/SKILL.md" \
+  && bad "Hermes skill kept unsubstituted \$ARGUMENTS" || ok "Hermes skills replace \$ARGUMENTS"
+grep -q 'forge-agile-close' "$HERMES/AGENTS.md" \
+  && grep -q 'hermes skills trust' "$HERMES/AGENTS.md" \
+  && grep -q 'delegate_task' "$HERMES/AGENTS.md" \
+  && grep -q '.hermes/agents' "$HERMES/AGENTS.md" \
+  && ok "Hermes instructions carry the skill, trust and dispatch notes" \
+  || bad "Hermes instructions kept Claude mechanics"
+if grep -q 'PreToolUse' "$HERMES/AGENTS.md"
+then bad "Hermes instructions claim a hook that cannot fire"
+else ok "Hermes instructions assert no project-level hooks"; fi
+[ ! -e "$HERMES/.claude/settings.json" ] && [ ! -e "$HERMES/.claude/commands" ] \
+  && ok "Hermes installs no Claude commands or settings" || bad "Hermes installed Claude-only files"
+want 0 "Hermes installation passes doctor" -- \
+  python3 "$HERMES/.claude/scripts/forge.py" doctor --root "$HERMES"
+mv "$HERMES/.hermes/agents/web-engineer.md" "$HERMES/.hermes/agents/web-engineer.md.off"
+OUT="$(python3 "$HERMES/.claude/scripts/forge.py" doctor --root "$HERMES" 2>&1)"; RC=$?
+[ "$RC" = 2 ] && printf '%s' "$OUT" | grep -q '.hermes/agents/web-engineer.md' \
+  && ok "Hermes doctor checks the selected agent directory" \
+  || bad "Hermes doctor did not catch a missing engineer"
+mv "$HERMES/.hermes/agents/web-engineer.md.off" "$HERMES/.hermes/agents/web-engineer.md"
+cp "$HERMES/.hermes/skills/agile-dod/SKILL.md" "$HERMES/.hermes/skills/agile-dod/SKILL.md.bak"
+echo 'project-local addition' >> "$HERMES/.hermes/skills/agile-dod/SKILL.md"
+"$FORGE/bin/forge" init "$HERMES" >/dev/null 2>&1
+grep -q 'project-local addition' "$HERMES/.hermes/skills/agile-dod/SKILL.md" \
+  && ok "Hermes init without --force preserves an edited skill" \
+  || bad "Hermes init overwrote an edited skill without --force"
+mv "$HERMES/.hermes/skills/agile-dod/SKILL.md.bak" "$HERMES/.hermes/skills/agile-dod/SKILL.md"
+git -C "$HERMES" add -A
+git -C "$HERMES" commit -qm 'test: installs Hermes harness'
+"$FORGE/bin/forge" upgrade "$HERMES" --agents >/dev/null 2>&1
+[ -z "$(git -C "$HERMES" status --porcelain)" ] \
+  && ok "Hermes upgrade leaves an up-to-date install unchanged" \
+  || bad "Hermes upgrade changed an up-to-date install"
+"$FORGE/bin/forge" upgrade "$HERMES" --agents >/dev/null 2>&1
+[ -z "$(git -C "$HERMES" status --porcelain)" ] \
+  && ok "a second Hermes upgrade has zero diff" || bad "Hermes upgrade is not idempotent"
+rm -rf "$HERMES"
+
 echo "== submodule layout"
 SUB="$WORK/../forge-smoke-sub-$$"
 rm -rf "$SUB"; mkdir -p "$SUB/backend/app" "$SUB/frontend"

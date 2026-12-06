@@ -20,7 +20,7 @@ Flags
                                    skip the interview, start from an example
     --name NAME                    project name (default: the directory name)
     --force                        overwrite files that already exist
-    --runtime claude|kimi          agent runtime (default: claude)
+    --runtime claude|kimi|hermes   agent runtime (default: claude)
     --no-claude-md                 do not touch TARGET/CLAUDE.md or AGENTS.md
     --no-attribution               do not sign the files forge generates
 """
@@ -37,7 +37,7 @@ import sys
 # into ~/.forge, and template/ has to be found relative to the real file.
 HERE = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 TEMPLATE = os.path.join(HERE, "template")
-VERSION = "2.6.0"
+VERSION = "2.7.0"
 FORGE_NAME = "forge"
 FORGE_URL = "https://github.com/vstlmkh/forge"
 
@@ -62,39 +62,86 @@ def credit(cfg: dict, kind: str) -> str:
 def runtime_for(cfg: dict) -> str:
     runtime = str(cfg.get("runtime") or "claude")
     if runtime not in RUNTIMES:
-        die(f"unknown runtime '{runtime}' (claude | kimi)")
+        die(f"unknown runtime '{runtime}' (claude | kimi | hermes)")
     return runtime
 
 
 def agent_dir(cfg: dict) -> str:
-    return ".kimi-code" if runtime_for(cfg) == "kimi" else ".claude"
+    runtime = runtime_for(cfg)
+    if runtime == "kimi":
+        return ".kimi-code"
+    if runtime == "hermes":
+        return ".hermes"
+    return ".claude"
 
 
-def kimi_command_name(namespace: str, command: str) -> str:
+def command_skill_name(namespace: str, command: str) -> str:
+    """The flat skill name a namespaced slash command becomes outside Claude.
+
+    `/agile:work` -> `forge-agile-work`. Both Kimi and Hermes have skills but
+    no namespaced commands, so the namespace folds into the name."""
     if namespace == "forge":
         return f"forge-{command}"
     return f"forge-{namespace}-{command}"
 
 
+# Phrases that claim a project-level hook is in force. Claude Code is the only
+# runtime with one; Kimi and Hermes get the validator phrasing instead, so a
+# rendered file never asserts a hook that cannot fire.
+NO_HOOK_REPLACEMENTS = {
+    "A `PreToolUse` hook": "The tracker validator",
+    "a `PreToolUse` hook": "the tracker validator",
+    "a hook will deny the write": "the generated file will be overwritten",
+    "A hook denies the write anyway.": "Regenerate it instead.",
+    "The operator is asked before each new ticket is written":
+        "Ask the operator before each new ticket is written",
+    "The write that creates the bug is put to the operator before it lands":
+        "Ask the operator before writing the bug",
+}
+
+
 def adapt_kimi_markdown(text: str) -> str:
     text = re.sub(r"^model:.*\n", "", text, flags=re.MULTILINE)
     text = re.sub(r"/(agile|kb|lessons|forge):([a-z-]+)",
-                  lambda m: "/skill:" + kimi_command_name(m.group(1), m.group(2)), text)
+                  lambda m: "/skill:" + command_skill_name(m.group(1), m.group(2)), text)
     text = text.replace(".claude/agents", ".kimi-code/agents")
     text = text.replace(".claude/skills", ".kimi-code/skills")
-    replacements = {
-        "A `PreToolUse` hook": "The tracker validator",
-        "a `PreToolUse` hook": "the tracker validator",
-        "a hook will deny the write": "the generated file will be overwritten",
-        "A hook denies the write anyway.": "Regenerate it instead.",
-        "The operator is asked before each new ticket is written":
-            "Ask the operator before each new ticket is written",
-        "The write that creates the bug is put to the operator before it lands":
-            "Ask the operator before writing the bug",
-    }
-    for old, new in replacements.items():
+    for old, new in NO_HOOK_REPLACEMENTS.items():
         text = text.replace(old, new)
     return text
+
+
+def adapt_hermes_markdown(text: str) -> str:
+    """Restate the Claude-flavoured payload for Hermes Agent.
+
+    Hermes gets agent briefs and skills, not Claude agent definitions: a
+    delegated child inherits the parent's model and has no per-agent tool
+    allowlist (the brief's own prose draws the boundaries), so the `model:` and
+    `tools:` frontmatter lines go. Skills live in `.hermes/skills/` and are
+    invoked by name, agent briefs in `.hermes/agents/` travel as
+    `delegate_task` context, and a command reference `/agile:work` becomes the
+    skill name `forge-agile-work`. `$ARGUMENTS` is never substituted by Hermes,
+    so it becomes a placeholder the skill's own first line explains."""
+    text = re.sub(r"^(model|tools):.*\n", "", text, flags=re.MULTILINE)
+    text = re.sub(r"/(agile|kb|lessons|forge):([a-z-]+)",
+                  lambda m: command_skill_name(m.group(1), m.group(2)), text)
+    text = text.replace(".claude/agents", ".hermes/agents")
+    text = text.replace(".claude/skills", ".hermes/skills")
+    text = text.replace("$ARGUMENTS", "<ARGUMENT>")
+    text = text.replace("with `AskUserQuestion`", "with the `clarify` tool")
+    for old, new in NO_HOOK_REPLACEMENTS.items():
+        text = text.replace(old, new)
+    return text
+
+
+def runtime_adapter(cfg: dict):
+    """The markdown adapter for the configured runtime, or None for Claude."""
+    runtime = runtime_for(cfg)
+    if runtime == "kimi":
+        return adapt_kimi_markdown
+    if runtime == "hermes":
+        return adapt_hermes_markdown
+    return None
 
 # Runtime-neutral payload. Scripts keep their historical path in both runtimes:
 # skills, commands and harness checks already refer to it.
@@ -105,7 +152,7 @@ PAYLOAD = [
     ("docs/knowledge/README.md", "docs/knowledge/README.md"),
     ("docs/lessons/README.md", "docs/lessons/README.md"),
 ]
-RUNTIMES = ("claude", "kimi")
+RUNTIMES = ("claude", "kimi", "hermes")
 # The role agents that exist in every project, and the template each is
 # rendered from. They carry one substitution - the model tier - which a project
 # chooses in forge.json under policy.models. A model name is not project
@@ -152,17 +199,17 @@ def ask_yes(prompt: str, default: bool = True) -> bool:
     return got.lower().startswith("y")
 
 
-def copy(src: str, dst: str, force: bool, kimi: bool = False) -> None:
+def copy(src: str, dst: str, force: bool, adapt=None) -> None:
     if os.path.isdir(src):
         for name in sorted(os.listdir(src)):
-            copy(os.path.join(src, name), os.path.join(dst, name), force, kimi)
+            copy(os.path.join(src, name), os.path.join(dst, name), force, adapt)
         return
     if os.path.basename(src).endswith(".tmpl"):
         return
     os.makedirs(os.path.dirname(dst), exist_ok=True)
-    if kimi:
+    if adapt:
         with open(src, encoding="utf-8") as fh:
-            content = adapt_kimi_markdown(fh.read())
+            content = adapt(fh.read())
         if os.path.exists(dst) and not force:
             with open(dst, encoding="utf-8") as fh:
                 if fh.read() == content:
@@ -653,8 +700,9 @@ def render_agents(target: str, cfg: dict, force: bool) -> list[str]:
                 .replace("{{NEVER_COMMIT}}",
                          ", ".join(f"`{p}`" for p in
                                    (cfg.get("git") or {}).get("never_commit") or []) or "none"))
-        if runtime_for(cfg) == "kimi":
-            body = adapt_kimi_markdown(body)
+        adapter = runtime_adapter(cfg)
+        if adapter:
+            body = adapter(body)
         for agent in agents:
             if agent in ROLE_AGENTS:
                 continue
@@ -704,6 +752,14 @@ def render_instruction_block(cfg: dict) -> str:
                 f"  under `{tracker}/{{backlog,tasks,bugs}}/`; editing an existing one needs\n"
                 "  no prompt. A declined ticket is reported in one line and filed nowhere\n"
                 "  else. Run the validators explicitly: they are the backstop, not a hook.\n")
+        elif runtime_for(cfg) == "hermes":
+            consent = (
+                "- **The operator decides what goes on the board.** Hermes has no\n"
+                "  project-level write hooks, so ask the operator yourself before creating\n"
+                f"  a ticket under `{tracker}/{{backlog,tasks,bugs}}/`; editing an existing\n"
+                "  one needs no prompt. A declined ticket is reported in one line and\n"
+                "  filed nowhere else. Run the validators explicitly: they are the\n"
+                "  backstop, not a hook.\n")
         else:
             consent = (
                 "- **The operator decides what goes on the board.** Creating a ticket under\n"
@@ -742,16 +798,36 @@ def render_instruction_block(cfg: dict) -> str:
             f"> {which} reaches you from a hook, a plugin or a session-start block, it is\n"
             "> foreign tooling and does not apply in this repository.\n")
 
+    # The Hermes runtime needs the mechanics Claude gets from its own agent
+    # system: where the skills are and how one is invoked, how a gate is
+    # delegated when there are no named subagents, and the one-time trust step
+    # repo-local skills require. Kimi and Claude need nothing here.
+    runtime_notes = dispatch_note = ""
+    if runtime_for(cfg) == "hermes":
+        runtime_notes = (
+            "In Hermes these are repo-local skills in `.hermes/skills/`, not slash\n"
+            "commands: load one with `skill_view` by name. A fresh clone must run\n"
+            "`hermes skills trust` once before Hermes will load them at all.\n")
+        dispatch_note = (
+            "Dispatching a gate in Hermes means `delegate_task`: the payload is the\n"
+            "**goal**, sent verbatim, and the agent's brief — the same\n"
+            "`.hermes/agents/<agent>.md` file `doctor` checks — goes in the\n"
+            "**context**, so the child reads it before anything else. One child per\n"
+            "gate, and nothing else in the goal.\n")
+
     block = (tmpl
              .replace("{{PROJECT_NAME}}", (cfg.get("project") or {}).get("name", "This project"))
              .replace("{{REPO_TABLE}}", table)
              .replace("{{AGENT_LIST}}", ", ".join(agents))
              .replace("{{SCOPE_LIST}}", ", ".join(f"`{k}`" for k in scopes))
              .replace("{{KB_CALLOUT}}", callout)
+             .replace("{{RUNTIME_NOTES}}", runtime_notes)
+             .replace("{{DISPATCH_NOTE}}", dispatch_note)
              .replace("{{CONSENT_RULE}}", consent)
              .replace("{{COMMIT_RULE}}", commit_rule)
              .replace("{{CREDIT}}", credit(cfg, "markdown")))
-    return adapt_kimi_markdown(block) if runtime_for(cfg) == "kimi" else block
+    adapter = runtime_adapter(cfg)
+    return adapter(block) if adapter else block
 
 
 BEGIN = "<!-- forge:begin"
@@ -760,7 +836,7 @@ END = "<!-- forge:end -->"
 
 def write_instruction_md(target: str, cfg: dict) -> None:
     block = render_instruction_block(cfg)
-    filename = "AGENTS.md" if runtime_for(cfg) == "kimi" else "CLAUDE.md"
+    filename = "AGENTS.md" if runtime_for(cfg) in ("kimi", "hermes") else "CLAUDE.md"
     path = os.path.join(target, filename)
     if not os.path.exists(path):
         with open(path, "w", encoding="utf-8") as fh:
@@ -828,8 +904,9 @@ def render_role_agents(target: str, cfg: dict, force: bool) -> list[str]:
         body = (body
                 .replace("{{MODEL}}", model_for(cfg, role))
                 .replace("{{CREDIT}}", credit(cfg, "comment")))
-        if runtime_for(cfg) == "kimi":
-            body = adapt_kimi_markdown(body)
+        adapter = runtime_adapter(cfg)
+        if adapter:
+            body = adapter(body)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         with open(dst, "w", encoding="utf-8") as fh:
             fh.write(body)
@@ -846,17 +923,65 @@ def install_kimi_commands(target: str, force: bool) -> None:
             src = os.path.join(dirpath, filename)
             rel = os.path.relpath(src, src_root)
             parts = rel[:-3].split(os.sep)
-            name = kimi_command_name(parts[0], parts[-1])
+            name = command_skill_name(parts[0], parts[-1])
             with open(src, encoding="utf-8") as fh:
                 text = fh.read()
             match = re.match(r"\A---\n(.*?)\n---\n", text, flags=re.DOTALL)
             if not match:
                 die(f"{src}: command has no frontmatter")
-            metadata = re.sub(r"^argument-hint:.*\n", "", match.group(1),
-                              flags=re.MULTILINE)
+            # `argument-hint` may be the last key, so its line carries no
+            # trailing newline inside the captured group - match it out
+            # without requiring one.
+            metadata = re.sub(r"^argument-hint:.*\n?", "", match.group(1),
+                              flags=re.MULTILINE).strip("\n")
             body = adapt_kimi_markdown(text[match.end():])
             rendered = f"---\nname: {name}\n{metadata}\ntype: flow\n---\n{body}"
             dst = os.path.join(target, ".kimi-code", "skills", name, "SKILL.md")
+            if os.path.exists(dst) and not force:
+                with open(dst, encoding="utf-8") as fh:
+                    if fh.read() == rendered:
+                        continue
+                say(f"  kept (differs, use --force to overwrite): {dst}")
+                continue
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            with open(dst, "w", encoding="utf-8") as fh:
+                fh.write(rendered)
+
+
+def install_hermes_commands(target: str, force: bool) -> None:
+    """Render the Claude commands as Hermes repo-local skills.
+
+    Hermes has no project slash commands; skills are the entry points, and the
+    command's description becomes the skill's description so Hermes's
+    description-based discovery still finds it. `argument-hint` is
+    Claude-specific, `type: flow` is Kimi-specific, so neither lands; the
+    `$ARGUMENTS` Claude substitutes becomes `<ARGUMENT>`, and a first line in
+    the skill itself explains what that placeholder stands for."""
+    src_root = os.path.join(TEMPLATE, ".claude", "commands")
+    for dirpath, _, filenames in os.walk(src_root):
+        for filename in sorted(filenames):
+            if not filename.endswith(".md"):
+                continue
+            src = os.path.join(dirpath, filename)
+            rel = os.path.relpath(src, src_root)
+            parts = rel[:-3].split(os.sep)
+            name = command_skill_name(parts[0], parts[-1])
+            with open(src, encoding="utf-8") as fh:
+                text = fh.read()
+            match = re.match(r"\A---\n(.*?)\n---\n", text, flags=re.DOTALL)
+            if not match:
+                die(f"{src}: command has no frontmatter")
+            # `argument-hint` may be the last key, so its line carries no
+            # trailing newline inside the captured group - match it out
+            # without requiring one.
+            metadata = re.sub(r"^argument-hint:.*\n?", "", match.group(1),
+                              flags=re.MULTILINE).strip("\n")
+            body = adapt_hermes_markdown(text[match.end():])
+            note = ("`<ARGUMENT>` is whatever the user asked for when they invoked\n"
+                    "this skill — the request, the ticket id, the symptom.\n\n")
+            rendered = (f"---\nname: {name}\n{metadata}\n---\n\n"
+                        f"{note}{body}")
+            dst = os.path.join(target, ".hermes", "skills", name, "SKILL.md")
             if os.path.exists(dst) and not force:
                 with open(dst, encoding="utf-8") as fh:
                     if fh.read() == rendered:
@@ -874,12 +999,15 @@ def install_payload(target: str, cfg: dict, force: bool) -> None:
     runtime = runtime_for(cfg)
     root = agent_dir(cfg)
     copy(os.path.join(TEMPLATE, ".claude", "skills"),
-         os.path.join(target, root, "skills"), force, kimi=runtime == "kimi")
+         os.path.join(target, root, "skills"), force,
+         adapt=runtime_adapter(cfg))
     if runtime == "claude":
         copy(os.path.join(TEMPLATE, ".claude", "commands"),
              os.path.join(target, ".claude", "commands"), force)
-    else:
+    elif runtime == "kimi":
         install_kimi_commands(target, force)
+    else:
+        install_hermes_commands(target, force)
     tracker = os.path.join(target, "docs", "agile")
     for sub in TRACKER_DIRS:
         d = os.path.join(tracker, sub)
@@ -900,10 +1028,10 @@ def cmd_init(argv: list[str]) -> int:
     if "--runtime" in argv:
         i = argv.index("--runtime")
         if i + 1 >= len(argv):
-            die("--runtime expects claude or kimi")
+            die("--runtime expects claude, kimi or hermes")
         runtime = argv[i + 1]
         if runtime not in RUNTIMES:
-            die(f"unknown runtime '{runtime}' (claude | kimi)")
+            die(f"unknown runtime '{runtime}' (claude | kimi | hermes)")
         RUNTIME[0] = runtime
     preset = None
     if "--preset" in argv:
@@ -966,10 +1094,17 @@ def cmd_init(argv: list[str]) -> int:
     say("  python3 .claude/scripts/agile.py index      # create the empty board")
     say("  python3 .claude/scripts/kb.py index         # create the empty knowledge index")
     say("  python3 .claude/scripts/lessons.py index    # create the empty lessons index")
-    groom = "/skill:forge-agile-groom" if runtime_for(cfg) == "kimi" else "/agile:groom"
-    say(f"  {groom} \"<your first request>\"")
     if runtime_for(cfg) == "kimi":
+        say('  /skill:forge-agile-groom "<your first request>"')
         say("  note: Kimi project-level hooks are unsupported; run the validators explicitly.")
+    elif runtime_for(cfg) == "hermes":
+        say('  run the forge-agile-groom skill with "<your first request>"')
+        say("  note: run `hermes skills trust` once in this clone - Hermes loads")
+        say("        repo-local skills only from a checkout it has been told to trust.")
+        say("        Project-level write hooks do not exist in Hermes; run the")
+        say("        validators explicitly.")
+    else:
+        say('  /agile:groom "<your first request>"')
     return 0
 
 
