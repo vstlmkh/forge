@@ -76,13 +76,14 @@ rather not install anything.
 
 ### Choose the agent runtime
 
-Claude Code remains the default. Select Kimi Code CLI or Hermes Agent at
-install time:
+Claude Code remains the default. Select Kimi Code CLI, Hermes Agent or
+Antigravity at install time:
 
 ```bash
 forge init --auto                         # Claude Code: .claude/, CLAUDE.md
 forge init --auto --runtime kimi          # Kimi Code CLI: .kimi-code/, AGENTS.md
 forge init --auto --runtime hermes        # Hermes Agent: .hermes/, AGENTS.md
+forge init --auto --runtime antigravity   # Antigravity: .agents/, AGENTS.md
 ```
 
 The choice is recorded as `runtime` in `forge.json` and is honoured by `agents`,
@@ -103,11 +104,21 @@ commands become repo-local Hermes skills — `/agile:work` becomes
 context. Repo-local skills load only after `hermes skills trust` has been run
 once in the clone; the `AGENTS.md` block says so.
 
+Antigravity discovers custom subagents in `.agents/agents/`, workspace skills
+in `.agents/skills/` and project-level lifecycle hooks in `.agents/hooks.json`,
+with the managed block in `AGENTS.md`. Forge commands become workspace skills
+automatically exposed as slash commands — `/agile:work` becomes
+`/forge-agile-work`, `/kb:consult` becomes `/forge-kb-consult`, and
+`/forge:doctor` becomes `/forge-doctor` — and a gate is dispatched via
+`invoke_subagent` with `TypeName` set to the gate's agent. All six hooks
+(`PreToolUse`, `PostToolUse`, `PreInvocation` and `Stop`) are wired into
+`.agents/hooks.json` under the `"forge"` hook group.
+
 Kimi Code CLI and Hermes both lack project-level write hooks, so neither
 install writes `.claude/settings.json` or changes any global configuration.
 Ask for ticket consent as instructed by `AGENTS.md`, run the `lint` and
 `index` commands explicitly, and use `doctor` as the integrity check.
-The six gates, handoff payloads and validators are the same in all three
+The six gates, handoff payloads and validators are the same in all four
 runtimes.
 
 `detect` reads `.gitmodules`, then looks for `package.json`, `pyproject.toml`,
@@ -141,8 +152,10 @@ touched.
 For `--runtime kimi`, the `.claude/agents/`, `.claude/skills/` and
 `.claude/commands/` rows live under `.kimi-code/` instead, with commands exposed
 as skills. For `--runtime hermes` they live under `.hermes/`, with commands
-exposed as skills and agents as delegation briefs. Scripts and all four records
-keep the paths above.
+exposed as skills and agents as delegation briefs. For `--runtime antigravity`
+they live under `.agents/`, with commands exposed as `/<skill-name>` skills,
+custom subagents in `.agents/agents/` and lifecycle hooks in
+`.agents/hooks.json`. Scripts and all four records keep the paths above.
 
 ## The cycle it enforces
 

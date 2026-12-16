@@ -40,13 +40,15 @@ Everything project-specific is read at runtime from `forge.json`:
 - `template/.claude/agents/_engineer.md.tmpl` is rendered per scope by
   `bin/forge`, and it is the only file with `{{PLACEHOLDERS}}`.
 
-`runtime` in `forge.json` selects Claude Code (the default), Kimi Code CLI or
-Hermes Agent. The runtime-neutral scripts stay in `.claude/scripts/` for all
-three. `bin/forge` renders agent-facing files into `.claude/`, `.kimi-code/` or
-`.hermes/` and adapts the shared Markdown templates for Kimi and Hermes; do not
-fork the harness into separate template trees. Kimi and Hermes have no
-project-level write hooks, so their installations must not write global
-configuration or claim that those hooks are active.
+`runtime` in `forge.json` selects Claude Code (the default), Kimi Code CLI,
+Hermes Agent or Antigravity. The runtime-neutral scripts stay in
+`.claude/scripts/` for all four. `bin/forge` renders agent-facing files into
+`.claude/`, `.kimi-code/`, `.hermes/` or `.agents/` and adapts the shared
+Markdown templates per runtime; do not fork the harness into separate template
+trees. Antigravity supports project-level hooks via `.agents/hooks.json` (the
+hook scripts in `.claude/scripts/` speak both Claude and Antigravity payloads);
+Kimi and Hermes have no project-level write hooks, so their installations must
+not write global configuration or claim that those hooks are active.
 
 If you find yourself writing "backend" or "npm" into a file under `template/`,
 it belongs in `forge.json` or in the engineer template instead. The two

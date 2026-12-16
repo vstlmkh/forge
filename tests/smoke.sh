@@ -823,6 +823,197 @@ git -C "$HERMES" commit -qm 'test: installs Hermes harness'
   && ok "a second Hermes upgrade has zero diff" || bad "Hermes upgrade is not idempotent"
 rm -rf "$HERMES"
 
+echo "== Antigravity runtime"
+AGY="$WORK/../forge-smoke-antigravity-$$"
+rm -rf "$AGY"; mkdir -p "$AGY/apps/web"
+git -C "$AGY" init -q
+git -C "$AGY" config user.email forge@example.com
+git -C "$AGY" config user.name forge
+echo '{"name":"w","scripts":{"test":"jest"}}' > "$AGY/apps/web/package.json"
+"$FORGE/bin/forge" init "$AGY" --auto --runtime antigravity --name AgySmoke >/dev/null 2>&1
+[ "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["runtime"])' "$AGY/forge.json")" = "antigravity" ] \
+  && ok "--runtime antigravity is recorded in forge.json" || bad "Antigravity runtime was not recorded"
+[ -f "$AGY/AGENTS.md" ] && [ ! -e "$AGY/CLAUDE.md" ] \
+  && ok "Antigravity writes AGENTS.md instead of CLAUDE.md" || bad "Antigravity instruction file is wrong"
+for a in pm qa qa-spec web-engineer; do
+  [ -f "$AGY/.agents/agents/$a.md" ] && ok "Antigravity renders $a" || bad "Antigravity did not render $a"
+done
+grep -q '^subagent: true$' "$AGY/.agents/agents/pm.md" \
+  && grep -q '^mainAgent: false$' "$AGY/.agents/agents/pm.md" \
+  && ok "Antigravity agents declare subagent frontmatter" \
+  || bad "Antigravity agents missing subagent/mainAgent frontmatter"
+if grep -q -e '^tools:' -e '^model:' "$AGY/.agents/agents/pm.md"
+then bad "Antigravity agent kept Claude tools or model metadata"
+else ok "Antigravity agent omits Claude tools and model tiers"; fi
+python3 - "$AGY/forge.json" <<'PY2'
+import json, sys
+p = sys.argv[1]
+c = json.load(open(p))
+c.setdefault("policy", {})["models"] = {"qa": "flash", "qa_spec": "opus"}
+json.dump(c, open(p, "w"), indent=2)
+PY2
+"$FORGE/bin/forge" agents "$AGY" --force >/dev/null 2>&1
+grep -q '^model: flash$' "$AGY/.agents/agents/qa.md" \
+  && ! grep -q '^model:' "$AGY/.agents/agents/qa-spec.md" \
+  && ok "Antigravity keeps Antigravity model tiers and strips Claude ones" \
+  || bad "Antigravity model tier filtering failed"
+python3 - "$AGY/forge.json" <<'PY2'
+import json, sys
+p = sys.argv[1]
+c = json.load(open(p))
+c["policy"].pop("models", None)
+json.dump(c, open(p, "w"), indent=2)
+PY2
+"$FORGE/bin/forge" agents "$AGY" --force >/dev/null 2>&1
+[ -f "$AGY/.agents/skills/project-knowledge/SKILL.md" ] \
+  && ok "Antigravity installs the operating skills" || bad "Antigravity operating skills are missing"
+[ -f "$AGY/.agents/skills/forge-agile-work/SKILL.md" ] \
+  && ok "Claude commands become Antigravity skills" || bad "Antigravity work skill is missing"
+grep -q '^name: forge-agile-work$' "$AGY/.agents/skills/forge-agile-work/SKILL.md" \
+  && grep -q '^description: ' "$AGY/.agents/skills/forge-agile-work/SKILL.md" \
+  && ok "Antigravity command skills have native frontmatter" || bad "Antigravity command frontmatter is invalid"
+if grep -q -e '^type:' -e '^model:' -e '^tools:' -e 'argument-hint' "$AGY/.agents/skills/forge-agile-work/SKILL.md"
+then bad "Antigravity skill kept Claude/Kimi-only metadata"
+else ok "Antigravity skills omit unsupported metadata"; fi
+grep -q '\$ARGUMENTS' "$AGY/.agents/skills/forge-agile-work/SKILL.md" \
+  && bad "Antigravity skill kept unsubstituted \$ARGUMENTS" || ok "Antigravity skills replace \$ARGUMENTS"
+grep -q '`ask_question`' "$AGY/.agents/skills/forge-agile-work/SKILL.md" \
+  && ! grep -q 'AskUserQuestion' "$AGY/.agents/skills/forge-agile-work/SKILL.md" \
+  && ok "Antigravity work skill uses ask_question" || bad "Antigravity work skill kept AskUserQuestion"
+grep -q '/forge-agile-close' "$AGY/AGENTS.md" \
+  && grep -q 'invoke_subagent' "$AGY/AGENTS.md" \
+  && grep -q '.agents/agents' "$AGY/AGENTS.md" \
+  && grep -q '.agents/hooks.json' "$AGY/AGENTS.md" \
+  && grep -q 'PreToolUse' "$AGY/AGENTS.md" \
+  && ok "Antigravity instructions carry skill, dispatch and hook notes" \
+  || bad "Antigravity instructions missing expected notes"
+[ -f "$AGY/.agents/hooks.json" ] \
+  && [ ! -e "$AGY/.claude/settings.json" ] && [ ! -e "$AGY/.claude/commands" ] \
+  && ok "Antigravity writes .agents/hooks.json and no Claude-only files" \
+  || bad "Antigravity hooks or Claude-only file layout is wrong"
+python3 - "$AGY/.agents/hooks.json" <<'PY2' \
+  && ok "Antigravity hooks.json registers all forge lifecycle hooks" \
+  || bad "Antigravity hooks.json is invalid or incomplete"
+import json, sys
+data = json.load(open(sys.argv[1]))
+fg = data["forge"]
+text = json.dumps(fg)
+for needle in ("guard-index.py", "guard-kb.py", "guard-ticket.py",
+               "kb-nudge.py", "lesson-nudge.py", "kb-context.py", "agile.py index"):
+    assert needle in text, needle
+for event in ("PreToolUse", "PostToolUse", "PreInvocation", "Stop"):
+    assert event in fg, event
+PY2
+# Run all 6 hook scripts from .agents/ (Antigravity's hook CWD) with Antigravity JSON payloads
+cat > "$AGY/docs/agile/tasks/TASK-0001-agy.md" <<EOT
+---
+id: TASK-0001
+type: task
+title: Antigravity hook test
+status: review
+parent: EPIC-001
+scope: web
+priority: P2
+assignee: qa
+claimed_at: null
+branch: feat/agy
+pr: https://example.com/pr/1
+merge_sha: null
+blocked_by: []
+spec: null
+spec_waiver: NO-SPEC (fixture)
+docs: []
+docs_waiver: null
+labels: []
+created: $TODAY
+updated: $TODAY
+---
+EOT
+agy_hook() { ( cd "$AGY/.agents" && printf '%s' "$2" | python3 "../.claude/scripts/$1" ); }
+OUT="$(agy_hook guard-index.py '{"hookEventName":"PreToolUse","toolCall":{"name":"edit_file","args":{"Path":"docs/agile/INDEX.md"}}}')"
+[ $? = 0 ] && printf '%s' "$OUT" | grep -q '"decision": "deny"' \
+  && ok "Antigravity guard-index denies INDEX.md with exit 0 + JSON" \
+  || bad "Antigravity guard-index failed ($OUT)"
+OUT="$(agy_hook guard-index.py '{"hookEventName":"PreToolUse","toolCall":{"name":"edit_file","args":{"Path":"docs/agile/tasks/TASK-0001-agy.md"}}}')"
+[ "$OUT" = "{}" ] && ok "Antigravity guard-index allows a ticket with {}" \
+  || bad "Antigravity guard-index allow output wrong ($OUT)"
+OUT="$(agy_hook guard-kb.py '{"hookEventName":"PreToolUse","toolCall":{"name":"write_file","args":{"Path":"docs/knowledge/web/business-rule/bad.md"}}}')"
+[ $? = 0 ] && printf '%s' "$OUT" | grep -q '"decision": "deny"' \
+  && ok "Antigravity guard-kb denies a misnamed note with exit 0 + JSON" \
+  || bad "Antigravity guard-kb misnamed note failed ($OUT)"
+OUT="$(agy_hook guard-kb.py '{"hookEventName":"PreToolUse","toolCall":{"name":"write_file","args":{"Path":"docs/agile/tasks/TASK-0009-new.md","Content":"---\nid: TASK-0009\nspec: null\n---\n"}}}')"
+[ $? = 0 ] && printf '%s' "$OUT" | grep -q '"decision": "deny"' \
+  && ok "Antigravity guard-kb denies a new ticket missing docs:" \
+  || bad "Antigravity guard-kb new ticket check failed ($OUT)"
+OUT="$(agy_hook guard-kb.py '{"hookEventName":"PreToolUse","toolCall":{"name":"write_file","args":{"Path":"docs/agile/specs/TASK-0001.md"}}}')"
+[ "$OUT" = "{}" ] && ok "Antigravity guard-kb allows a real spec with {}" \
+  || bad "Antigravity guard-kb real spec failed ($OUT)"
+OUT="$(agy_hook guard-ticket.py '{"hookEventName":"PreToolUse","toolCall":{"name":"write_file","args":{"Path":"docs/agile/tasks/TASK-0042-new.md","Content":"---\nid: TASK-0042\ntitle: Spotted by agent\nscope: web\n---\n"}}}')"
+[ $? = 0 ] && printf '%s' "$OUT" | grep -q '"decision": "ask"' && printf '%s' "$OUT" | grep -q 'TASK-0042' \
+  && ok "Antigravity guard-ticket asks before a new ticket" \
+  || bad "Antigravity guard-ticket failed ($OUT)"
+OUT="$(agy_hook guard-ticket.py '{"hookEventName":"PreToolUse","toolCall":{"name":"write_file","args":{"Path":"docs/agile/tasks/TASK-0001-agy.md","Content":"x"}}}')"
+[ "$OUT" = "{}" ] && ok "Antigravity guard-ticket is silent on an existing ticket" \
+  || bad "Antigravity guard-ticket asked on existing ticket ($OUT)"
+OUT="$(agy_hook kb-nudge.py '{"hookEventName":"PostToolUse","result":"Edited file.","toolCall":{"name":"edit_file","args":{"Path":"docs/agile/tasks/TASK-0001-agy.md"}}}')"
+[ $? = 0 ] && printf '%s' "$OUT" | grep -q '"overwriteResult":' && printf '%s' "$OUT" | grep -q 'Edited file.' && printf '%s' "$OUT" | grep -q 'NO-DOCS' \
+  && ok "Antigravity kb-nudge appends nudge via overwriteResult" \
+  || bad "Antigravity kb-nudge failed ($OUT)"
+OUT="$(agy_hook lesson-nudge.py '{"hookEventName":"PostToolUse","result":"Edited.","toolCall":{"name":"edit_file","args":{"Path":"docs/agile/tasks/TASK-0001-agy.md","Target":"status: review","Replacement":"status: in_progress"}}}')"
+[ $? = 0 ] && printf '%s' "$OUT" | grep -q '"overwriteResult":' && printf '%s' "$OUT" | grep -q 'lessons.py confirm' \
+  && ok "Antigravity lesson-nudge fires on Target/Replacement bounce" \
+  || bad "Antigravity lesson-nudge Target/Replacement failed ($OUT)"
+OUT="$(agy_hook lesson-nudge.py '{"hookEventName":"PostToolUse","result":"Edited.","toolCall":{"name":"edit_file","args":{"Path":"docs/agile/tasks/TASK-0001-agy.md","Edits":[{"Target":"status: review","Replacement":"status: in_progress"}]}}}')"
+[ $? = 0 ] && printf '%s' "$OUT" | grep -q '"overwriteResult":' \
+  && ok "Antigravity lesson-nudge fires on Edits list bounce" \
+  || bad "Antigravity lesson-nudge Edits list failed ($OUT)"
+OUT="$(agy_hook lesson-nudge.py '{"hookEventName":"PostToolUse","result":"Edited.","toolCall":{"name":"edit_file","args":{"Path":"docs/agile/tasks/TASK-0001-agy.md","Target":"status: in_progress","Replacement":"status: review"}}}')"
+[ "$OUT" = "{}" ] && ok "Antigravity lesson-nudge is silent on a forward move" \
+  || bad "Antigravity lesson-nudge fired on forward move ($OUT)"
+OUT="$(agy_hook kb-context.py '{"hookEventName":"PreInvocation","invocationNum":0,"lastUserInput":"/forge-agile-work TASK-0001"}')"
+[ $? = 0 ] && printf '%s' "$OUT" | grep -q '"injectSteps":' && printf '%s' "$OUT" | grep -q '.agents/skills/project-knowledge/SKILL.md' \
+  && ok "Antigravity kb-context injects on PreInvocation invocationNum 0" \
+  || bad "Antigravity kb-context failed ($OUT)"
+OUT="$(agy_hook kb-context.py '{"hookEventName":"PreInvocation","invocationNum":1,"lastUserInput":"/forge-agile-work TASK-0001"}')"
+[ "$OUT" = "{}" ] && ok "Antigravity kb-context debounces invocationNum > 0" \
+  || bad "Antigravity kb-context re-injected on invocationNum 1 ($OUT)"
+rm -f "$AGY/docs/agile/tasks/TASK-0001-agy.md"
+want 0 "Antigravity installation passes doctor" -- \
+  python3 "$AGY/.claude/scripts/forge.py" doctor --root "$AGY"
+mv "$AGY/.agents/agents/web-engineer.md" "$AGY/.agents/agents/web-engineer.md.off"
+OUT="$(python3 "$AGY/.claude/scripts/forge.py" doctor --root "$AGY" 2>&1)"; RC=$?
+[ "$RC" = 2 ] && printf '%s' "$OUT" | grep -q '.agents/agents/web-engineer.md' \
+  && ok "Antigravity doctor checks the selected agent directory" \
+  || bad "Antigravity doctor did not catch a missing engineer"
+mv "$AGY/.agents/agents/web-engineer.md.off" "$AGY/.agents/agents/web-engineer.md"
+cp "$AGY/.agents/skills/agile-dod/SKILL.md" "$AGY/.agents/skills/agile-dod/SKILL.md.bak"
+echo 'project-local addition' >> "$AGY/.agents/skills/agile-dod/SKILL.md"
+"$FORGE/bin/forge" init "$AGY" >/dev/null 2>&1
+grep -q 'project-local addition' "$AGY/.agents/skills/agile-dod/SKILL.md" \
+  && ok "Antigravity init without --force preserves an edited skill" \
+  || bad "Antigravity init overwrote an edited skill without --force"
+mv "$AGY/.agents/skills/agile-dod/SKILL.md.bak" "$AGY/.agents/skills/agile-dod/SKILL.md"
+python3 - "$AGY/.agents/hooks.json" <<'PY2'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p))
+d["custom-user-hook"] = {"Stop": [{"type": "command", "command": "printf '{}'"}]}
+json.dump(d, open(p, "w"), indent=2); open(p, "a").write("\n")
+PY2
+git -C "$AGY" add -A
+git -C "$AGY" commit -qm 'test: installs Antigravity harness'
+"$FORGE/bin/forge" upgrade "$AGY" --agents >/dev/null 2>&1
+grep -q '"custom-user-hook"' "$AGY/.agents/hooks.json" \
+  && ok "Antigravity upgrade preserves user-defined hook groups" \
+  || bad "Antigravity upgrade dropped a user hook group"
+[ -z "$(git -C "$AGY" status --porcelain)" ] \
+  && ok "Antigravity upgrade leaves an up-to-date install unchanged" \
+  || bad "Antigravity upgrade changed an up-to-date install"
+"$FORGE/bin/forge" upgrade "$AGY" --agents >/dev/null 2>&1
+[ -z "$(git -C "$AGY" status --porcelain)" ] \
+  && ok "a second Antigravity upgrade has zero diff" || bad "Antigravity upgrade is not idempotent"
+rm -rf "$AGY"
+
 echo "== submodule layout"
 SUB="$WORK/../forge-smoke-sub-$$"
 rm -rf "$SUB"; mkdir -p "$SUB/backend/app" "$SUB/frontend"

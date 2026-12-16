@@ -17,12 +17,17 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 
+def is_antigravity(payload: dict) -> bool:
+    return "hookEventName" in payload or "toolCall" in payload
+
+
 def main() -> int:
     try:
         payload = json.load(sys.stdin)
     except (json.JSONDecodeError, ValueError):
         return 0  # never block on a payload we cannot read
 
+    is_ag = is_antigravity(payload)
     try:
         import forge
         cfg = forge.load(os.environ.get("CLAUDE_PROJECT_DIR"))
@@ -44,13 +49,17 @@ def main() -> int:
             ),
         }
     except Exception:
+        if is_ag:
+            print("{}")
         return 0
 
     tool_input = payload.get("tool_input") or {}
+    ag_args = (payload.get("toolCall") or {}).get("args") or {}
     candidates = [
         tool_input.get("file_path"),
         tool_input.get("notebook_path"),
         tool_input.get("path"),
+        ag_args.get("Path"),
     ]
     for edit in tool_input.get("edits") or []:
         if isinstance(edit, dict):
@@ -62,8 +71,13 @@ def main() -> int:
         norm = os.path.normpath(cand).replace("\\", "/")
         for path, message in guarded.items():
             if norm.endswith(path):
+                if is_ag:
+                    print(json.dumps({"decision": "deny", "reason": message}))
+                    return 0
                 print("Denied: " + message, file=sys.stderr)
                 return 2
+    if is_ag:
+        print("{}")
     return 0
 
 

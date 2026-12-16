@@ -97,9 +97,12 @@ things an agent noticed. Turn it off for an unattended project, where nobody is
 there to answer and the prompt would simply stall the run. Editing an existing
 ticket is never prompted.
 
-`models` chooses the tier each rendered Claude Code agent runs on, and takes
-effect on `forge agents --force`. Kimi Code CLI ignores this mapping; select its
-model with Kimi's own `--model` flag or `/model` command. Gate 1 is the only gate that is pure judgement — there
+`models` chooses the tier each rendered agent runs on, and takes effect on
+`forge agents --force`. Claude Code uses `opus`, `sonnet` or `haiku`;
+Antigravity honours `inherit`, `flash`, `flash_lite` or `pro` and omits Claude
+tier names so subagents default to `inherit`. Kimi Code CLI and Hermes ignore
+this mapping; select their model with the runtime's own `--model` flag or
+`/model` command. Gate 1 is the only gate that is pure judgement — there
 is nothing to run, and a plausible-sounding brief looks exactly like a correct
 one — which is why `qa_spec` defaults to the strongest tier while the gates that
 check things do not.

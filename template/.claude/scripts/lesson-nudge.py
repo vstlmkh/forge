@@ -31,12 +31,27 @@ def statuses(text: str) -> list[str]:
     return STATUS_RE.findall(text or "")
 
 
+def is_antigravity(payload: dict) -> bool:
+    return "hookEventName" in payload or "toolCall" in payload
+
+
 def main() -> int:
+    is_ag = False
     try:
         payload = json.load(sys.stdin)
-        tool_input = payload.get("tool_input") or {}
-        path = tool_input.get("file_path") or tool_input.get("path")
+        is_ag = is_antigravity(payload)
+        if is_ag and payload.get("error"):
+            print("{}")
+            return 0
+        if is_ag:
+            args = (payload.get("toolCall") or {}).get("args") or {}
+            path = args.get("Path")
+        else:
+            tool_input = payload.get("tool_input") or {}
+            path = tool_input.get("file_path") or tool_input.get("path")
         if not isinstance(path, str):
+            if is_ag:
+                print("{}")
             return 0
 
         import agile
@@ -46,22 +61,35 @@ def main() -> int:
         cfg = forge.load(root)
         norm = os.path.normpath(path).replace("\\", "/")
         if not re.search(re.escape(cfg.tracker_rel) + r"/(tasks|bugs)/[^/]+\.md$", norm):
+            if is_ag:
+                print("{}")
             return 0
         if not cfg.require_lessons:
+            if is_ag:
+                print("{}")
             return 0
 
         # The ladder a ticket climbs. A move to a lower rung is a bounce; a move
         # to a terminal status is not, however far back it looks.
         order = ["todo", "speccing", "writing_tests", "in_progress", "review", "verify", "done"]
         pairs = []
-        edits = tool_input.get("edits")
-        if isinstance(edits, list):
-            for e in edits:
-                if isinstance(e, dict):
-                    pairs.append((e.get("old_string") or "", e.get("new_string") or ""))
+        if is_ag:
+            edits = args.get("Edits")
+            if isinstance(edits, list):
+                for e in edits:
+                    if isinstance(e, dict):
+                        pairs.append((e.get("Target") or "", e.get("Replacement") or ""))
+            else:
+                pairs.append((args.get("Target") or "", args.get("Replacement") or ""))
         else:
-            pairs.append((tool_input.get("old_string") or "",
-                          tool_input.get("new_string") or ""))
+            edits = tool_input.get("edits")
+            if isinstance(edits, list):
+                for e in edits:
+                    if isinstance(e, dict):
+                        pairs.append((e.get("old_string") or "", e.get("new_string") or ""))
+            else:
+                pairs.append((tool_input.get("old_string") or "",
+                              tool_input.get("new_string") or ""))
 
         bounce = None
         for old, new in pairs:
@@ -72,15 +100,18 @@ def main() -> int:
                 bounce = (was[0], now[0])
                 break
         if bounce is None:
+            if is_ag:
+                print("{}")
             return 0
 
-        with open(path, encoding="utf-8") as fh:
+        full = path if os.path.isabs(path) else os.path.join(cfg.root, norm)
+        with open(full, encoding="utf-8") as fh:
             fm = agile.parse_frontmatter(fh.read())
         tid = fm.get("id") or os.path.basename(norm)
         scope = fm.get("scope") or "<scope>"
         was, now = bounce
 
-        print(
+        msg = (
             f"{tid} just went {was} -> {now}. That bounce is the one signal this harness "
             f"produces that the process went wrong rather than the code, and you are the "
             f"only one who still knows why.\n"
@@ -93,11 +124,18 @@ def main() -> int:
             f"--scope {scope} --roles <role> --ticket {tid} --rule \"<one imperative line>\"\n"
             f"If nothing here is learnable - the bounce was noise, not a pattern - say so in "
             f"lessons_waiver: NO-LESSON (<reason>). qa judges that claim at gate 5 and will "
-            f"not accept it from a ticket that bounced without an argument.",
-            file=sys.stderr,
+            f"not accept it from a ticket that bounced without an argument."
         )
+        if is_ag:
+            prev = payload.get("result") or ""
+            combined = (prev.rstrip() + "\n\n[forge] " + msg) if prev else msg
+            print(json.dumps({"overwriteResult": combined}))
+            return 0
+        print(msg, file=sys.stderr)
         return 2
     except Exception:
+        if is_ag:
+            print("{}")
         return 0
 
 

@@ -35,9 +35,19 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 KIND_OF_DIR = {"backlog": "epic or story", "tasks": "task", "bugs": "bug"}
 
 
+def is_antigravity(payload: dict) -> bool:
+    return "hookEventName" in payload or "toolCall" in payload
+
+
 def targets(payload) -> list[str]:
     tool_input = payload.get("tool_input") or {}
-    out = [tool_input.get("file_path"), tool_input.get("notebook_path"), tool_input.get("path")]
+    ag_args = (payload.get("toolCall") or {}).get("args") or {}
+    out = [
+        tool_input.get("file_path"),
+        tool_input.get("notebook_path"),
+        tool_input.get("path"),
+        ag_args.get("Path"),
+    ]
     for edit in tool_input.get("edits") or []:
         if isinstance(edit, dict):
             out.append(edit.get("file_path"))
@@ -80,12 +90,16 @@ def reason(rel: str, body: str) -> str:
 
 
 def main() -> int:
+    is_ag = False
     try:
         import forge
+        payload = json.load(sys.stdin)
+        is_ag = is_antigravity(payload)
         cfg = forge.load(os.environ.get("CLAUDE_PROJECT_DIR"))
         if cfg.ticket_consent == "off":
+            if is_ag:
+                print("{}")
             return 0
-        payload = json.load(sys.stdin)
         pattern = re.compile(re.escape(cfg.tracker_rel) + r"/(backlog|tasks|bugs)/[^/]+\.md$")
         for path in targets(payload):
             norm = os.path.normpath(path).replace("\\", "/")
@@ -95,16 +109,27 @@ def main() -> int:
             full = path if os.path.isabs(path) else os.path.join(cfg.root, norm)
             if os.path.exists(full):
                 continue        # an existing ticket is the gates' business
-            content = (payload.get("tool_input") or {}).get("content") or ""
-            out = {"hookSpecificOutput": {
-                "hookEventName": "PreToolUse",
-                "permissionDecision": "ask",
-                "permissionDecisionReason": reason(norm, summary(norm, content, m.group(1))),
-            }}
+            if is_ag:
+                content = ((payload.get("toolCall") or {}).get("args") or {}).get("Content") or ""
+                out = {
+                    "decision": "ask",
+                    "reason": reason(norm, summary(norm, content, m.group(1))),
+                }
+            else:
+                content = (payload.get("tool_input") or {}).get("content") or ""
+                out = {"hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "ask",
+                    "permissionDecisionReason": reason(norm, summary(norm, content, m.group(1))),
+                }}
             print(json.dumps(out))
             return 0
     except Exception:
+        if is_ag:
+            print("{}")
         return 0
+    if is_ag:
+        print("{}")
     return 0
 
 

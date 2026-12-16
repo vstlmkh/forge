@@ -19,7 +19,7 @@ import os
 import sys
 
 CONFIG_NAME = "forge.json"
-RUNTIMES = ("claude", "kimi", "hermes")
+RUNTIMES = ("claude", "kimi", "hermes", "antigravity")
 
 # Attribution. forge signs the files it generates itself - the two INDEX.md
 # boards, the managed CLAUDE.md block, the rendered agents - and nothing else:
@@ -160,6 +160,8 @@ class Config:
             self.agent_dir = ".kimi-code"
         elif self.runtime == "hermes":
             self.agent_dir = ".hermes"
+        elif self.runtime == "antigravity":
+            self.agent_dir = ".agents"
         else:
             self.agent_dir = ".claude"
 

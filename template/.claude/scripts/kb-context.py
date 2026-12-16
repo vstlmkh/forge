@@ -20,16 +20,31 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 TRIGGER = re.compile(
     r"/(agile:(groom|work|next|bug|close|verify)|kb:(consult|new|audit|lint))\b|"
+    r"/(forge-agile-(groom|work|next|bug|close|verify)|forge-kb-(consult|new|audit|lint))\b|"
     r"\bgroom\b|\bdocument\b|\bдокумент",
     re.IGNORECASE,
 )
 
 
+def is_antigravity(payload: dict) -> bool:
+    return "hookEventName" in payload or "toolCall" in payload
+
+
 def main() -> int:
+    is_ag = False
     try:
         payload = json.load(sys.stdin)
-        prompt = payload.get("prompt") or ""
+        is_ag = is_antigravity(payload)
+        if is_ag:
+            if payload.get("invocationNum", 0) != 0:
+                print("{}")
+                return 0
+            prompt = payload.get("lastUserInput") or ""
+        else:
+            prompt = payload.get("prompt") or ""
         if not TRIGGER.search(prompt):
+            if is_ag:
+                print("{}")
             return 0
 
         import kb
@@ -38,6 +53,8 @@ def main() -> int:
         cfg = kb.forgecfg.load(root)
         notes, fatal = kb.load_notes(root)
         if fatal:
+            if is_ag:
+                print("{}")
             return 0
 
         current = [n for n in notes if n.status != "superseded"]
@@ -66,13 +83,25 @@ def main() -> int:
             "After the work reveals something durable:",
             "  python3 .claude/scripts/kb.py new <type> <scope> \"<description>\" --ticket <ID>",
             "  # then list it in the ticket's docs: and cross-link it in ## Related",
-            f"Rules: {cfg.kb_rel}/README.md. Procedure: .claude/skills/project-knowledge/SKILL.md.",
+            f"Rules: {cfg.kb_rel}/README.md. Procedure: {cfg.agent_dir}/skills/project-knowledge/SKILL.md.",
             "A ticket that reaches review with an empty docs: and no "
             "docs_waiver: NO-DOCS (<reason>) fails `agile.py lint`.",
             "</knowledge-base-state>",
         ]
-        print("\n".join(lines))
+        text = "\n".join(lines)
+        if is_ag:
+            print(json.dumps({
+                "injectSteps": [{
+                    "systemMessage": {
+                        "systemMessage": text,
+                    }
+                }]
+            }))
+        else:
+            print(text)
     except Exception:
+        if is_ag:
+            print("{}")
         return 0
     return 0
 

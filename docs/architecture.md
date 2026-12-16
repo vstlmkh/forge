@@ -38,9 +38,9 @@ forge.json ──► forge.py ──► agile.py   ──► docs/agile/INDEX.md
 ### Agent runtimes
 
 `forge.json` selects `runtime: claude` (the default, including older configs),
-`runtime: kimi` or `runtime: hermes`. The tracker, knowledge base, lessons and
-Python scripts are identical in all three. Scripts stay at `.claude/scripts/`
-in a Kimi or Hermes installation as well: moving them would duplicate every
+`runtime: kimi`, `runtime: hermes` or `runtime: antigravity`. The tracker,
+knowledge base, lessons and Python scripts are identical in all four. Scripts
+stay at `.claude/scripts/` in every runtime: moving them would duplicate every
 script reference without making the harness more reusable.
 
 Only the agent-facing surface differs. Claude receives `.claude/agents/`,
@@ -54,15 +54,21 @@ agents land as briefs the orchestrator hands to `delegate_task` as context,
 with the `handoff` payload as the goal, and each command becomes a repo-local
 skill loaded by name. Hermes loads repo-local skills only after
 `hermes skills trust` has been run once in the clone, which the managed block
-states. The original templates remain the single source of the workflow;
-`bin/forge` adapts paths, command names and unsupported model metadata while
-rendering.
+states. Antigravity receives `.agents/agents/` (custom subagents invoked via
+`invoke_subagent`), `.agents/skills/` (each command becomes a workspace skill
+exposed automatically as `/<skill-name>`, e.g. `/forge-agile-work`),
+`.agents/hooks.json` and a managed `AGENTS.md` block. The original templates
+remain the single source of the workflow; `bin/forge` adapts paths, command
+names, tool names and unsupported model metadata while rendering.
 
-Kimi Code CLI supports hooks only in the user-level `config.toml`, not in a
-project-level file, and Hermes has no project-level write hooks at all. Forge
-therefore installs no hooks for either and never edits global configuration.
-The same validators and `handback` checks remain available, but agents run
-`lint` and `index` explicitly instead of relying on automatic hook
+Claude Code and Antigravity both support project-level hooks: Claude through
+`.claude/settings.json` and Antigravity through `.agents/hooks.json`, with the
+shared hook scripts in `.claude/scripts/` speaking both protocols. Kimi Code CLI
+supports hooks only in the user-level `config.toml`, not in a project-level
+file, and Hermes has no project-level write hooks at all. Forge therefore
+installs no hooks for Kimi or Hermes and never edits global configuration. The
+same validators and `handback` checks remain available, and Kimi/Hermes agents
+run `lint` and `index` explicitly instead of relying on automatic hook
 execution. `forge doctor` checks agent files in the selected runtime's
 directory.
 

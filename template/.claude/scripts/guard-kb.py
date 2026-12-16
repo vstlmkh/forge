@@ -36,9 +36,19 @@ sys.dont_write_bytecode = True   # never leave __pycache__ in the repo
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 
+def is_antigravity(payload: dict) -> bool:
+    return "hookEventName" in payload or "toolCall" in payload
+
+
 def targets(payload) -> list[str]:
     tool_input = payload.get("tool_input") or {}
-    out = [tool_input.get("file_path"), tool_input.get("notebook_path"), tool_input.get("path")]
+    ag_args = (payload.get("toolCall") or {}).get("args") or {}
+    out = [
+        tool_input.get("file_path"),
+        tool_input.get("notebook_path"),
+        tool_input.get("path"),
+        ag_args.get("Path"),
+    ]
     for edit in tool_input.get("edits") or []:
         if isinstance(edit, dict):
             out.append(edit.get("file_path"))
@@ -91,11 +101,15 @@ def check_note(cfg, path: str) -> str | None:
     return None
 
 
-def check_new_ticket(payload, path: str) -> str | None:
+def check_new_ticket(cfg, payload, path: str) -> str | None:
     """Only fires on creating a ticket - an existing one is agile.py's business."""
-    if os.path.exists(path):
+    full = path if os.path.isabs(path) else os.path.join(cfg.root, os.path.normpath(path))
+    if os.path.exists(full):
         return None
-    content = (payload.get("tool_input") or {}).get("content")
+    if is_antigravity(payload):
+        content = ((payload.get("toolCall") or {}).get("args") or {}).get("Content")
+    else:
+        content = (payload.get("tool_input") or {}).get("content")
     if not isinstance(content, str):
         return None
     if not re.search(r"^spec:", content, re.MULTILINE):
@@ -163,36 +177,41 @@ def forbidden_message(cfg, where: str) -> str:
 
 
 def main() -> int:
+    is_ag = False
     try:
         import forge
         cfg = forge.load(os.environ.get("CLAUDE_PROJECT_DIR"))
         forbidden = [d.strip("/") for d in ((cfg.data.get("kb") or {}).get("forbidden_dirs") or [])]
         payload = json.load(sys.stdin)
+        is_ag = is_antigravity(payload)
         ticket_re = re.compile(re.escape(cfg.tracker_rel) + r"/(tasks|bugs)/[^/]+\.md$")
         spec_re = re.compile(re.escape(cfg.tracker_rel) + r"/specs/[^/]+$")
         for path in targets(payload):
             norm = os.path.normpath(path).replace("\\", "/")
+            msg = None
             for bad in forbidden:
                 if f"{bad}/" in norm or norm.endswith(bad):
-                    print("Denied: " + forbidden_message(cfg, bad), file=sys.stderr)
-                    return 2
-            if f"{cfg.kb_rel}/" in norm:
-                msg = check_note(cfg, path)
-                if msg:
-                    print("Denied: " + msg, file=sys.stderr)
-                    return 2
-            elif ticket_re.search(norm):
-                msg = check_new_ticket(payload, path)
-                if msg:
-                    print("Denied: " + msg, file=sys.stderr)
-                    return 2
-            elif spec_re.search(norm):
-                msg = check_spec(cfg, path)
-                if msg:
-                    print("Denied: " + msg, file=sys.stderr)
-                    return 2
+                    msg = forbidden_message(cfg, bad)
+                    break
+            if msg is None:
+                if f"{cfg.kb_rel}/" in norm:
+                    msg = check_note(cfg, path)
+                elif ticket_re.search(norm):
+                    msg = check_new_ticket(cfg, payload, path)
+                elif spec_re.search(norm):
+                    msg = check_spec(cfg, path)
+            if msg:
+                if is_ag:
+                    print(json.dumps({"decision": "deny", "reason": msg}))
+                    return 0
+                print("Denied: " + msg, file=sys.stderr)
+                return 2
     except Exception:
+        if is_ag:
+            print("{}")
         return 0
+    if is_ag:
+        print("{}")
     return 0
 
 
